@@ -3,7 +3,7 @@
 // finished the next time the app is opened. An item leaves the phone only after Google confirms it.
 'use strict';
 
-const VERSION = '1.4';
+const VERSION = '1.5';
 const P = new URLSearchParams(location.search);
 let KEY = P.get('k') || '', DEPLOY = P.get('a') || '';
 try {
@@ -77,10 +77,19 @@ const kvSet = (k, v) => tx('kv', 'readwrite', t => { t.objectStore('kv').put(v, 
 /* ---------- state ---------- */
 const S = {
   day: today(), data: null, at: 0, loading: false, err: '', blocked: false,
-  meta: { user: '', owner: false, minDay: '', maxDay: '', rooms: [], reasons: [], needs: [] },
+  meta: { user: '', owner: false, minDay: '', maxDay: '', rooms: [], reasons: [], needs: [], crews: [] },
+  as: '', vw: null,   // the owner looking at a man's app (read only) - Colby 12/5
   q: [], sheet: null, lastErr: '', lastConfirm: 0, log: [], batches: {}, pc: {}
 };
 async function refreshQ() { S.q = await qAll(); }
+/** Where a day is kept on the phone: his own days as before; the owner's crew tabs apart. */
+const dk = (day, as) => 'day:' + (as ? 'as:' + as + ':' : '') + day;
+const READ_ONLY_OK = ['day', 'photos', 'counts', 'thumbs'];
+/** Told to Google with each day load so the owner can see what this phone last did. */
+function phoneState() {
+  const ph = S.q.filter(i => i.type === 'photo').length;
+  return { pv: VERSION, wq: S.q.length - ph, wp: ph };
+}
 
 /* ---------- talking to Google ---------- */
 async function api(action, body, ms) {
@@ -89,7 +98,7 @@ async function api(action, body, ms) {
   try {
     const r = await fetch(API, {
       method: 'POST',
-      body: JSON.stringify(Object.assign({}, body, { a: action, k: KEY })),
+      body: JSON.stringify(Object.assign(S.as && READ_ONLY_OK.indexOf(action) >= 0 ? { as: S.as } : {}, body, { a: action, k: KEY })),
       redirect: 'follow', signal: ctl ? ctl.signal : undefined
     });
     let j;
@@ -109,36 +118,41 @@ async function api(action, body, ms) {
 /* ---------- the day ---------- */
 let loadSeq = 0;
 async function loadDay(day, prefetch) {
-  const asked = Date.now(), seq = ++loadSeq;
+  const asked = Date.now(), seq = ++loadSeq, as = S.as;
   if (!prefetch) { S.loading = true; renderHead(); }
   try {
-    const j = await api('day', { date: day }, 20000);
-    S.meta = { user: j.user, owner: j.owner, minDay: j.minDay, maxDay: j.maxDay, rooms: j.rooms || [], reasons: j.reasons || [], needs: j.needs || [] };
+    const j = await api('day', as ? { date: day, as } : Object.assign({ date: day }, phoneState()), 20000);
+    S.meta = { user: j.user, owner: j.owner, minDay: j.minDay, maxDay: j.maxDay, rooms: j.rooms || [], reasons: j.reasons || [], needs: j.needs || [], crews: j.crews || [] };
     await kvSet('meta', S.meta);
-    await kvSet('day:' + j.day, { data: j, at: Date.now() });
-    if (!prefetch && j.day !== day && S.day === day) S.day = j.day;   // Google kept the day inside his range
-    if (j.day === S.day) { S.data = j; S.at = Date.now(); S.err = ''; }
-    refreshCounts(j);
-    if (asked < S.lastConfirm && !prefetch) setTimeout(() => loadDay(S.day, true).then(() => showCached()), 300);
+    await kvSet(dk(j.day, as), { data: j, at: Date.now() });
+    if (S.as === as) {
+      if (as) S.vw = j.view || null;
+      if (!prefetch && j.day !== day && S.day === day) S.day = j.day;   // Google kept the day inside his range
+      if (j.day === S.day) { S.data = j; S.at = Date.now(); S.err = ''; }
+      refreshCounts(j, as);
+    }
+    if (asked < S.lastConfirm && !prefetch && !as) setTimeout(() => loadDay(S.day, true).then(() => showCached()), 300);
   } catch (e) {
-    if (!prefetch) S.err = String(e.message || e);
+    const msg = String(e.message || e);
+    if (as && /crew tab is turned off/i.test(msg) && S.as === as) { S.as = ''; S.vw = null; toast(msg); S.loading = false; return goDay(S.day); }
+    if (!prefetch && S.as === as) S.err = msg;
   }
   if (!prefetch && seq === loadSeq) S.loading = false;
   render();
 }
 /** Photo counts for the day's jobs (quietly, after the day loads); remembered on the phone. */
-async function refreshCounts(j) {
+async function refreshCounts(j, as) {
   const ids = (j.events || []).filter(e => e.job && e.hasFolder).map(e => e.id);
   if (!ids.length) return;
   try {
-    const r = await api('counts', { eventIds: ids }, 45000);
+    const r = await api('counts', as ? { eventIds: ids, as } : { eventIds: ids }, 45000);
     Object.keys(r.counts || {}).forEach(id => { if (r.counts[id] != null) S.pc[id] = r.counts[id]; });
     kvSet('pc', S.pc);
     render();
   } catch (e) { /* keeps the counts it had */ }
 }
 async function showCached() {
-  const c = await kvGet('day:' + S.day);
+  const c = await kvGet(dk(S.day, S.as));
   if (c) { S.data = c.data; S.at = c.at; }
   render();
 }
@@ -147,8 +161,9 @@ async function goDay(day) {
   if (S.meta.minDay && day < S.meta.minDay) day = S.meta.minDay;
   if (S.meta.maxDay && day > S.meta.maxDay) day = S.meta.maxDay;
   S.day = day; S.data = null; S.at = 0; S.err = '';
-  const c = await kvGet('day:' + day);
-  if (c && S.day === day) { S.data = c.data; S.at = c.at; }
+  const as = S.as;
+  const c = await kvGet(dk(day, as));
+  if (c && S.day === day && S.as === as) { S.data = c.data; S.at = c.at; if (as) S.vw = c.data.view || S.vw; }
   render();
   loadDay(day);
 }
@@ -186,6 +201,7 @@ async function confirmItem(it) {
 function view() {
   if (!S.data) return null;
   const v = JSON.parse(JSON.stringify(S.data));
+  if (S.as) return v;   // a crew tab shows only what reached Google from his phone
   S.q.filter(i => i.day === S.day).sort((a, b) => (a.tapped < b.tapped ? -1 : 1)).forEach(i => applyItem(v, i, true));
   return v;
 }
@@ -494,9 +510,35 @@ function renderHead() {
   din.min = S.meta.minDay || ''; din.max = S.meta.maxDay || '';
   $('#prevB').disabled = !!(S.meta.minDay && S.day <= S.meta.minDay);
   $('#nextB').disabled = !!(S.meta.maxDay && S.day >= S.meta.maxDay);
+  const tabs = $('#tabs'), crews = S.meta.owner ? (S.meta.crews || []) : [];
+  if (tabs) {
+    tabs.hidden = !crews.length;
+    const h = crews.length ? [`<button data-a="tab" data-v="" class="${S.as ? '' : 'on'}">Me</button>`]
+      .concat(crews.map(c => `<button data-a="tab" data-v="${esc(c.id)}" class="${S.as === c.id ? 'on' : ''}">${esc(c.label)}</button>`)).join('') : '';
+    if (tabs.innerHTML !== h) tabs.innerHTML = h;
+  }
+}
+function crewLabel() { const c = (S.meta.crews || []).find(x => x.id === S.as); return (S.vw && S.vw.label) || (c && c.label) || S.as; }
+/** "Last opened 2:14 PM · v1.5 · all sent" - what his phone last told Google (Colby 12/5). */
+function seenLine(seen) {
+  if (!seen || !seen.t) return 'His phone has not opened the app since tabs were added.';
+  const d = new Date(seen.t), when = ymd(d) === today() ? clock(seen.t) : dayLabel(ymd(d)).replace(/,? \d{4}$/, '') + ' ' + clock(seen.t);
+  const parts = ['Last opened ' + when];
+  if (seen.pv) parts.push('v' + seen.pv + (seen.pv !== VERSION ? ' (older - updates on his next open with signal)' : ''));
+  const w = [];
+  if (seen.wq) w.push(plural(seen.wq, 'item'));
+  if (seen.wp) w.push(plural(seen.wp, 'photo'));
+  parts.push(w.length ? w.join(' + ') + ' waiting on his phone' : 'nothing waiting on his phone');
+  return parts.join(' · ');
 }
 function renderBar() {
   const bar = $('#bar');
+  if (S.as && KEY && DEPLOY) {
+    const mine = S.q.length ? ` <span class="vmine">(yours: sending ${plural(S.q.length, 'item')})</span>` : '';
+    bar.className = 'view';
+    bar.innerHTML = `<div>Viewing ${esc(crewLabel())}'s app - read only${mine}</div><div class="vsub">${esc(S.vw ? seenLine(S.vw.seen) : 'Loading…')}</div>`;
+    return;
+  }
   if (!KEY || !DEPLOY) { bar.className = 'bad'; bar.textContent = 'This link is missing its key. Open the link Colby sent you.'; return; }
   if (S.blocked) { bar.className = 'bad'; bar.textContent = 'This link is turned off. Nothing is lost - ask Colby for a new link.'; return; }
   const left = S.q;
@@ -574,6 +616,20 @@ function unitBadge(ev) {
   try { u = typeof unitOf === 'function' ? unitOf(ev.where, ev.lines, ev.title) : null; } catch (e) { u = null; }
   return u ? `<div class="unit"><span class="ubadge">${esc(u.label)}</span>${u.place ? ` <span class="uplace">${esc(u.place)}</span>` : ''}</div>` : '';
 }
+/** Crew tab: what he entered, shown without buttons (read only - Colby 12/5). */
+function roLine(ev) {
+  const c = ev.close;
+  let h = `<div class="ro"><span><b>In</b> ${ev.tin ? esc(t12(ev.tin)) : '—'}</span><span><b>Out</b> ${ev.tout ? esc(t12(ev.tout)) : '—'}</span>`;
+  if (c) {
+    const bits = [];
+    if (c.why && c.why.length) bits.push(c.why.join(', '));
+    if (c.needs && c.needs.length) bits.push('needs ' + c.needs.join(', '));
+    if (c.hours != null || c.men != null) bits.push([c.hours != null ? c.hours + ' h' : '', c.men != null ? c.men + ' men' : ''].filter(String).join(', '));
+    if (c.note) bits.push(c.note);
+    if (bits.length) h += `<div class="ronote"><b>Close-out:</b> ${esc(bits.join(' · '))}</div>`;
+  }
+  return h + '</div>';
+}
 function card(ev, isToday, isPast) {
   const c = ev.close, p = ev.pend || {};
   const needs = ev.tout && !c;
@@ -591,13 +647,13 @@ function card(ev, isToday, isPast) {
     ${ev.where ? `<a class="where" data-map="${esc(ev.where)}" href="${esc(mapsLink(ev.where))}" target="_blank" rel="noopener">📍 ${esc(ev.where)}</a>` : ''}
     ${jobBody(ev)}
     ${chips.length ? `<div class="chips">${chips.join('')}</div>` : ''}
-    <div class="btns">
+    ${S.as ? (future ? '' : roLine(ev)) : `<div class="btns">
       ${future ? '' : timeBtn(ev, 'in', isToday) + timeBtn(ev, 'out', isToday)}
       ${future ? '' : `<button class="${c ? 'set' : ''}" data-a="close" data-ev="${esc(ev.id)}">${c ? 'Close-out ✓<br><small>Change</small>' : 'Close-out'}</button>`}
       <label class="btn alt">Add photos<input type="file" accept="image/*" multiple data-ev="${esc(ev.id)}"></label>
       <button class="alt ${future ? '' : 'wide'}" data-a="note" data-ev="${esc(ev.id)}">Note for the office</button>
-    </div>
-    ${noRoom ? `<button class="link" data-a="roomlater" data-ev="${esc(ev.id)}">${plural(noRoom, 'photo')} ${noRoom === 1 ? 'has' : 'have'} no room - add one</button>` : ''}
+    </div>`}
+    ${noRoom && !S.as ? `<button class="link" data-a="roomlater" data-ev="${esc(ev.id)}">${plural(noRoom, 'photo')} ${noRoom === 1 ? 'has' : 'have'} no room - add one</button>` : ''}
   </div>`;
 }
 function renderMain() {
@@ -610,6 +666,10 @@ function renderMain() {
     h += `<div class="msg">${S.err ? 'No signal - this day has not been loaded on this phone yet.<br><small>' + esc(S.err) + '</small>' : 'Loading the calendar…'}</div>`;
   } else {
     if (S.err) h += `<div class="flag">No signal - showing the calendar from ${esc(clock(S.at))}.</div>`;
+    if (S.as && S.vw) {
+      if (S.vw.maxDay && S.day > S.vw.maxDay) h += `<div class="flag gray">${esc(crewLabel())} can't see this day yet - his app shows through ${esc(dayLabel(S.vw.maxDay))}.</div>`;
+      else if (S.vw.minDay && S.day < S.vw.minDay) h += `<div class="flag gray">${esc(crewLabel())} can't see this day - more than 60 days back.</div>`;
+    }
     const jobs = v.events.filter(e => e.job);
     const needs = jobs.filter(e => e.tout && !e.close);
     if (needs.length) h += `<div class="flag">Needs a close-out:${needs.map(e => `<button data-a="goto" data-ev="${esc(e.id)}">Stop ${e.stop} - ${esc(e.title)}</button>`).join('')}</div>`;
@@ -620,7 +680,7 @@ function renderMain() {
     });
   }
   const sentToday = S.log.filter(l => ymd(new Date(l.t)) === t);
-  h += `<details class="sent"${S.openLog ? ' open' : ''}><summary>Sent today: ${sentToday.length} ✓</summary>${sentToday.length ? sentToday.map(l => `<div>${esc(clock(l.t))} - ${esc(l.d)}</div>`).join('') : '<div>Nothing sent yet today.</div>'}</details>`;
+  if (!S.as) h += `<details class="sent"${S.openLog ? ' open' : ''}><summary>Sent today: ${sentToday.length} ✓</summary>${sentToday.length ? sentToday.map(l => `<div>${esc(clock(l.t))} - ${esc(l.d)}</div>`).join('') : '<div>Nothing sent yet today.</div>'}</details>`;
   h += `<p class="ver">AGM Crew App ${VERSION}${navigator.standalone || matchMedia('(display-mode: standalone)').matches ? '' : ' - open it from the home-screen icon, not the browser'}</p>`;
   m.innerHTML = h;
 }
@@ -740,11 +800,18 @@ function renderSheet() {
 async function onTap(a, v, evId, el) {
   const ev = evId ? evById(evId) : null;
   const s = S.sheet;
+  if (S.as && /^(tin|tout|tedit|close|note|roomlater)$/.test(a)) { toast('Crew tabs are read only'); return; }
   switch (a) {
     case 'prev': return goDay(shiftDay(S.day, -1));
     case 'next': return goDay(shiftDay(S.day, 1));
     case 'today': return goDay(today());
     case 'refresh': return loadDay(S.day);
+    case 'tab': {
+      if ((v || '') === S.as) return;
+      S.as = v || ''; S.vw = null; S.pc = S.pc || {};
+      window.scrollTo && window.scrollTo(0, 0);
+      return goDay(S.day);
+    }
     case 'goto': { const c = document.getElementById('c-' + evId); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
     case 'tin': case 'tout': {
       if (!ev) return;

@@ -1,5 +1,5 @@
 // AGM Crew App - keeps the page on the phone so it opens with no signal.
-const CACHE = 'agm-crew-v7';
+const CACHE = 'agm-crew-v8';
 const SHELL = ['./', 'index.html', 'app.js', 'job.js', 'manifest.json', 'icon-180.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
