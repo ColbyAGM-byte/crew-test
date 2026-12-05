@@ -3,7 +3,7 @@
 // finished the next time the app is opened. An item leaves the phone only after Google confirms it.
 'use strict';
 
-const VERSION = '1.0';
+const VERSION = '1.1';
 const P = new URLSearchParams(location.search);
 let KEY = P.get('k') || '', DEPLOY = P.get('a') || '';
 try {
@@ -13,6 +13,7 @@ try {
 const API = 'https://script.google.com/macros/s/' + DEPLOY + '/exec';
 const IMG_WAIT = window.__agmImgWait || 20000;
 const IS_APPLE = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent);
+if (/iPhone|iPad|iPod/.test(navigator.userAgent) && navigator.standalone) document.documentElement.classList.add('ios-app');
 
 /* ---------- small helpers ---------- */
 const $ = s => document.querySelector(s);
@@ -31,7 +32,7 @@ const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
 // Phone numbers in the job lines become tap-to-call links.
 const withCalls = text => esc(text).replace(/(\+?1[\s.-]?)?\(?\b(\d{3})\)?[\s.-]?(\d{3})[\s.-]?(\d{4})\b/g,
   (m, c, a, b, d) => '<a class="tel" href="tel:+1' + a + b + d + '">' + m + '</a>');
-const mapsLink = where => (IS_APPLE ? 'https://maps.apple.com/?q=' : 'https://www.google.com/maps/search/?api=1&query=') + encodeURIComponent(where);
+const mapsLink = where => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(where);   // Google Maps for everyone (Colby 12/5)
 
 function toast(msg) {
   const t = $('#toast'); t.textContent = msg; t.hidden = false;
@@ -475,7 +476,7 @@ async function reportPhotos() {
 function renderHead() {
   $('#who').textContent = S.meta.user ? 'AGM Crew - ' + S.meta.user : 'AGM Crew';
   const st = $('#stamp');
-  st.textContent = S.loading ? 'Updating…' : S.at ? 'Updated ' + clock(S.at) + ' ↻' : '';
+  st.textContent = S.loading ? 'Updating…' : S.at ? '↻ ' + clock(S.at) : '';
   const din = $('#dayIn');
   if (document.activeElement !== din) din.value = S.day;
   din.min = S.meta.minDay || ''; din.max = S.meta.maxDay || '';

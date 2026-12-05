@@ -21,7 +21,9 @@
   header { background:var(--blue); color:#fff; padding:calc(env(safe-area-inset-top) + 8px) 12px 8px; position:sticky; top:0; z-index:5; }
   .hrow { display:flex; align-items:center; gap:8px; }
   .hrow h1 { margin:0; font-size:18px; flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  #stamp { font-size:12px; opacity:.9; background:none; border:0; color:#fff; padding:4px 0 4px 6px; font-weight:500; }
+  #stamp { font-size:14px; background:rgba(255,255,255,.18); border:0; color:#fff; padding:8px 12px; border-radius:10px; font-weight:600; white-space:nowrap; }
+  /* iPhone home-screen app: the page sits under the clock/battery bar - keep the header clear of it */
+  html.ios-app header { padding-top:max(calc(env(safe-area-inset-top) + 10px), 54px); }
   .nav { display:flex; gap:6px; margin-top:8px; align-items:center; }
   .nav button { flex:0 0 auto; background:rgba(255,255,255,.16); color:#fff; padding:8px 11px; font-size:15px; }
   .nav button:disabled { opacity:.35; }
