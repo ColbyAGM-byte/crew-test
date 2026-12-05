@@ -41,6 +41,21 @@
   #bar .vmine { font-weight:500; opacity:.8; }
   .ro { display:flex; flex-wrap:wrap; gap:6px 18px; margin:10px 0 0; padding:9px 12px; background:#eef2f7; border-radius:10px; font-size:15px; }
   .ro .ronote { flex-basis:100%; font-size:14px; }
+  /* Nearby measures (owner) */
+  .nearbyB { display:block; width:100%; margin:0 0 12px; padding:12px; font-size:16px; font-weight:700; background:#fff; color:var(--blue); border:2px solid var(--blue); border-radius:12px; }
+  .seg { display:flex; gap:6px; margin:10px 0 6px; }
+  .seg button { flex:1; padding:9px; font-size:15px; font-weight:700; border-radius:10px; border:2px solid var(--blue); background:#fff; color:var(--blue); }
+  .seg button[aria-pressed=true] { background:var(--blue); color:#fff; }
+  .seg button:disabled { opacity:.4; }
+  .nb { border:2px solid #b9c7da; border-radius:14px; padding:10px 12px; margin:10px 0; background:#fff; }
+  .nbtop { display:flex; align-items:baseline; gap:10px; }
+  .nbmi { font-size:20px; font-weight:800; color:var(--blue); white-space:nowrap; }
+  .nbwhen { font-size:14px; color:#4a5566; }
+  .nbtitle { font-weight:700; margin-top:2px; }
+  .nbscope { margin-top:4px; }
+  .nbwait { margin-top:4px; font-size:14px; color:#7a4b00; }
+  .nbc { margin-top:6px; }
+  .nb .where { display:block; margin-top:6px; }
   .flag.gray { background:#e9edf2; color:#3b4656; border-color:#c9d1db; }
   main { padding:10px 10px calc(env(safe-area-inset-bottom) + 40px); max-width:640px; margin:0 auto; }
   .dayname { font-weight:700; font-size:17px; margin:2px 2px 8px; }
@@ -152,7 +167,7 @@
 <main id="main"></main>
 <div id="sheet" hidden></div>
 <div id="toast" hidden></div>
-<script src="job.js?v=1.5"></script>
-<script src="app.js?v=1.5"></script>
+<script src="job.js?v=1.6"></script>
+<script src="app.js?v=1.6"></script>
 </body>
 </html>

@@ -3,7 +3,7 @@
 // finished the next time the app is opened. An item leaves the phone only after Google confirms it.
 'use strict';
 
-const VERSION = '1.5';
+const VERSION = '1.6';
 const P = new URLSearchParams(location.search);
 let KEY = P.get('k') || '', DEPLOY = P.get('a') || '';
 try {
@@ -661,6 +661,7 @@ function renderMain() {
   const v = view();
   const t = today(), isToday = S.day === t, isPast = S.day < t;
   let h = `<div class="dayname">${esc(dayLabel(S.day))}${isToday ? ' - Today' : ''}</div>`;
+  if (S.meta.owner && !S.as && KEY && DEPLOY) h += '<button class="nearbyB" data-a="nearby">📍 Nearby measures</button>';
   if (!KEY || !DEPLOY) { m.innerHTML = '<div class="msg">This link is missing its key.<br>Open the link Colby sent you, then add it to your home screen.</div>'; return; }
   if (!v) {
     h += `<div class="msg">${S.err ? 'No signal - this day has not been loaded on this phone yet.<br><small>' + esc(S.err) + '</small>' : 'Loading the calendar…'}</div>`;
@@ -749,6 +750,70 @@ function galleryHtml(s) {
   return h + `<div class="meta">${plural(s.files.length, 'photo')} · tap one to see it full size</div>` + grid + '</div>';
 }
 
+/* ---------- Nearby measures (owner - Colby 12/5: who to call when running early) ---------- */
+function miles(a, b) {
+  const R = 3958.8, r = x => x * Math.PI / 180;
+  const dLat = r(b.lat - a.lat), dLng = r(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+const daysSince = d => d ? Math.max(0, Math.round((toDate(today()) - toDate(d)) / 864e5)) : null;
+async function openNearby() {
+  const s = { type: 'nearby', data: null, err: '', sort: 'near', pos: null, posErr: '' };
+  const c = await kvGet('nearby');
+  if (c) s.data = c;
+  openSheet(s);
+  if (navigator.geolocation) {
+    navigator.geolocation.getCurrentPosition(p => { s.pos = { lat: p.coords.latitude, lng: p.coords.longitude }; if (S.sheet === s) renderSheet(); },
+      e => { s.posErr = e && e.code === 1 ? 'Location is off for this app - sorted by waiting longest.' : 'Could not find where you are - sorted by waiting longest.'; if (!s.pos) s.sort = 'old'; if (S.sheet === s) renderSheet(); },
+      { enableHighAccuracy: false, timeout: 12000, maximumAge: 120000 });
+  } else { s.posErr = 'This phone does not share its location - sorted by waiting longest.'; s.sort = 'old'; }
+  try {
+    const j = await api('nearby', {}, 60000);
+    s.data = { from: j.from, to: j.to, jobs: j.jobs || [], at: j.at || Date.now() };
+    kvSet('nearby', s.data);
+  } catch (e) {
+    s.err = navigator.onLine === false ? 'No signal' : String(e.message || e);
+  }
+  if (S.sheet === s) renderSheet();
+}
+function nearbyHtml(s) {
+  let h = `<div class="actions top"><button class="alt" data-a="cancel">Close</button></div><h3>Nearby measures</h3>`;
+  const d = s.data;
+  h += `<div class="sub">Every crew · ${d ? esc(dayLabel(d.from)) + ' - ' + esc(dayLabel(d.to)) : 'next 3 weeks'}</div>`;
+  h += `<div class="seg"><button data-a="nsort" data-v="near" aria-pressed="${s.sort === 'near'}"${s.pos ? '' : ' disabled'}>Nearest</button><button data-a="nsort" data-v="old" aria-pressed="${s.sort === 'old'}">Waiting longest</button></div>`;
+  if (s.posErr && !s.pos) h += `<div class="meta">${esc(s.posErr)}</div>`;
+  else if (!s.pos) h += '<div class="meta">Finding where you are…</div>';
+  if (s.err) h += `<div class="flag">${esc(s.err)}${d ? ' - showing the list from ' + esc(clock(d.at)) : ''}.</div>`;
+  if (!d) return h + `<div class="msg">${s.err ? 'Nearby needs signal the first time.' : 'Loading every crew\'s measures…'}</div>`;
+  const list = d.jobs.map(j => {
+    const waitFrom = j.received || j.booked;
+    return Object.assign({}, j, { mi: s.pos && j.lat != null ? miles(s.pos, j) : null, wait: daysSince(waitFrom) });
+  });
+  if (s.sort === 'near' && s.pos) list.sort((a, b) => (a.mi == null) - (b.mi == null) || a.mi - b.mi || (b.wait || 0) - (a.wait || 0));
+  else list.sort((a, b) => (b.wait == null ? -1 : b.wait) - (a.wait == null ? -1 : a.wait) || (a.date < b.date ? -1 : 1));
+  if (!list.length) return h + '<div class="msg">No measures on any crew calendar in the next 3 weeks.</div>';
+  h += `<div class="meta">${plural(list.length, 'measure')} · miles are straight-line, not drive time</div>`;
+  list.forEach(j => {
+    let J = null;
+    try { J = typeof parseJob === 'function' ? parseJob(j.lines || [], {}) : null; } catch (e) { J = null; }
+    let u = null;
+    try { u = typeof unitOf === 'function' ? unitOf(j.where, j.lines, j.title) : null; } catch (e) { u = null; }
+    const w = j.wait == null ? '' : j.received ? `Received ${esc(dayLabel(j.received))} · <b>${plural(j.wait, 'day')}</b>` : `Booked ${esc(dayLabel(j.booked))} · ${plural(j.wait, 'day')} <span class="pl">(no received date on the ticket)</span>`;
+    h += `<div class="nb">
+      <div class="nbtop"><span class="nbmi">${j.mi == null ? (j.lat == null ? 'no map point' : '-') : j.mi < 10 ? j.mi.toFixed(1) + ' mi' : Math.round(j.mi) + ' mi'}</span><span class="nbwhen">${esc(dayLabel(j.date))} ${esc(t12(j.start))} · ${esc(j.crews.join(' + '))}</span></div>
+      <div class="nbtitle">${esc(j.title)}</div>
+      ${u ? `<div class="unit"><span class="ubadge">${esc(u.label)}</span>${u.place ? ` <span class="uplace">${esc(u.place)}</span>` : ''}</div>` : ''}
+      ${J && J.scope ? `<div class="nbscope">${withCalls(J.scope)}</div>` : ''}
+      ${w ? `<div class="nbwait">${w}</div>` : ''}
+      ${J && J.main ? `<div class="nbc"><b>${esc(J.main.name)}</b> ${J.main.phones.map(callLink).join(' ')}</div>` : ''}
+      ${j.where ? `<a class="where" data-map="${esc(j.where)}" href="${esc(mapsLink(j.where))}" target="_blank" rel="noopener">📍 ${esc(j.where)}</a>` : ''}
+      ${fold('nb:' + j.id, 'All job details', `<div class="lines">${(j.lines || []).map(l => '<div>' + withCalls(l) + '</div>').join('')}</div>`)}
+    </div>`;
+  });
+  return h + '<div class="meta">To pull one into today, tell Claude in chat (one line is enough).</div>';
+}
+
 /* ---------- the pop-up sheets ---------- */
 function openSheet(s) { S.sheet = s; renderSheet(); }
 function closeSheet() {
@@ -781,6 +846,8 @@ function renderSheet() {
     h = `<h3>${s.which === 'in' ? 'Time in' : 'Time out'}</h3><div class="sub">${esc(s.title)}<br>${esc(dayLabel(s.day))}</div>
       <input type="time" id="tval" value="${esc(s.value)}">
       <div class="actions"><button class="alt" data-a="cancel">Cancel</button><button data-a="savetime">Save</button></div>`;
+  } else if (s.type === 'nearby') {
+    h = nearbyHtml(s);
   } else if (s.type === 'gallery') {
     h = galleryHtml(s);
   } else if (s.type === 'room') {
@@ -791,7 +858,7 @@ function renderSheet() {
       ${s.later ? '' : '<div class="prog" id="prog"></div>'}
       <div class="actions"><button class="alt" data-a="${s.later ? 'cancel' : 'skip'}">${s.later ? 'Cancel' : 'Skip'}</button></div>`;
   }
-  el.innerHTML = '<div class="pane' + (s.type === 'gallery' ? ' full' : '') + '" role="dialog">' + h + '</div>';
+  el.innerHTML = '<div class="pane' + (s.type === 'gallery' || s.type === 'nearby' ? ' full' : '') + '" role="dialog">' + h + '</div>';
   el.hidden = false;
   if (s.type === 'room' && !s.later) progress(s.batch);
 }
@@ -806,6 +873,8 @@ async function onTap(a, v, evId, el) {
     case 'next': return goDay(shiftDay(S.day, 1));
     case 'today': return goDay(today());
     case 'refresh': return loadDay(S.day);
+    case 'nearby': return openNearby();
+    case 'nsort': { if (s && s.type === 'nearby') { s.sort = v; renderSheet(); } return; }
     case 'tab': {
       if ((v || '') === S.as) return;
       S.as = v || ''; S.vw = null; S.pc = S.pc || {};
