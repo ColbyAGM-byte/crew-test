@@ -3,7 +3,7 @@
 // finished the next time the app is opened. An item leaves the phone only after Google confirms it.
 'use strict';
 
-const VERSION = '1.3';
+const VERSION = '1.3.1';
 const P = new URLSearchParams(location.search);
 let KEY = P.get('k') || '', DEPLOY = P.get('a') || '';
 try {
@@ -78,7 +78,7 @@ const kvSet = (k, v) => tx('kv', 'readwrite', t => { t.objectStore('kv').put(v, 
 const S = {
   day: today(), data: null, at: 0, loading: false, err: '', blocked: false,
   meta: { user: '', owner: false, minDay: '', maxDay: '', rooms: [], reasons: [], needs: [] },
-  q: [], sheet: null, lastErr: '', lastConfirm: 0, log: [], batches: {}
+  q: [], sheet: null, lastErr: '', lastConfirm: 0, log: [], batches: {}, pc: {}
 };
 async function refreshQ() { S.q = await qAll(); }
 
@@ -118,12 +118,24 @@ async function loadDay(day, prefetch) {
     await kvSet('day:' + j.day, { data: j, at: Date.now() });
     if (!prefetch && j.day !== day && S.day === day) S.day = j.day;   // Google kept the day inside his range
     if (j.day === S.day) { S.data = j; S.at = Date.now(); S.err = ''; }
+    refreshCounts(j);
     if (asked < S.lastConfirm && !prefetch) setTimeout(() => loadDay(S.day, true).then(() => showCached()), 300);
   } catch (e) {
     if (!prefetch) S.err = String(e.message || e);
   }
   if (!prefetch && seq === loadSeq) S.loading = false;
   render();
+}
+/** Photo counts for the day's jobs (quietly, after the day loads); remembered on the phone. */
+async function refreshCounts(j) {
+  const ids = (j.events || []).filter(e => e.job && e.hasFolder).map(e => e.id);
+  if (!ids.length) return;
+  try {
+    const r = await api('counts', { eventIds: ids }, 45000);
+    Object.keys(r.counts || {}).forEach(id => { if (r.counts[id] != null) S.pc[id] = r.counts[id]; });
+    kvSet('pc', S.pc);
+    render();
+  } catch (e) { /* keeps the counts it had */ }
 }
 async function showCached() {
   const c = await kvGet('day:' + S.day);
@@ -515,7 +527,9 @@ function jobBody(ev) {
   const lines = ev.lines || [];
   let J;
   try { J = typeof parseJob === 'function' ? parseJob(lines, { callAhead: ev.callAhead || [] }) : null; } catch (e) { J = null; }
-  const photosBtn = ev.hasFolder ? `<button class="jp${J && /INSTALL/.test(J.type) ? ' prime' : ''}" data-a="gallery" data-ev="${esc(ev.id)}">📷 Job photos</button>` : '';
+  // shown only when the folder holds something (Colby 12/5); counts come from Google's side after the day loads
+  const nPhotos = Math.max(S.pc[ev.id] || 0, (ev.photos || 0) + ((ev.pend || {}).photos ? 0 : 0));
+  const photosBtn = ev.hasFolder && nPhotos > 0 ? `<button class="jp${J && /INSTALL/.test(J.type) ? ' prime' : ''}" data-a="gallery" data-ev="${esc(ev.id)}">📷 Job photos (${nPhotos})</button>` : '';
   if (!J || (!J.type && !J.main)) {   // not in the usual shape: show it as written
     return (lines.length ? `<div class="lines">${lines.map(l => '<div>' + withCalls(l) + '</div>').join('')}</div>` : '') + photosBtn;
   }
@@ -848,6 +862,7 @@ setInterval(() => { if (document.visibilityState === 'visible' && !S.loading && 
     S.meta = (await kvGet('meta')) || S.meta;
     S.log = (await kvGet('log')) || [];
     S.myRooms = (await kvGet('myRooms')) || [];
+    S.pc = (await kvGet('pc')) || {};
     const c = await kvGet('day:' + S.day);
     if (c) { S.data = c.data; S.at = c.at; }
     // photos left waiting for a room when the app was closed go with no room (a room can be added after)
