@@ -3,7 +3,7 @@
 // finished the next time the app is opened. An item leaves the phone only after Google confirms it.
 'use strict';
 
-const VERSION = '1.2';
+const VERSION = '1.3';
 const P = new URLSearchParams(location.search);
 let KEY = P.get('k') || '', DEPLOY = P.get('a') || '';
 try {
@@ -515,8 +515,9 @@ function jobBody(ev) {
   const lines = ev.lines || [];
   let J;
   try { J = typeof parseJob === 'function' ? parseJob(lines, { callAhead: ev.callAhead || [] }) : null; } catch (e) { J = null; }
+  const photosBtn = ev.hasFolder ? `<button class="jp${J && /INSTALL/.test(J.type) ? ' prime' : ''}" data-a="gallery" data-ev="${esc(ev.id)}">📷 Job photos</button>` : '';
   if (!J || (!J.type && !J.main)) {   // not in the usual shape: show it as written
-    return lines.length ? `<div class="lines">${lines.map(l => '<div>' + withCalls(l) + '</div>').join('')}</div>` : '';
+    return (lines.length ? `<div class="lines">${lines.map(l => '<div>' + withCalls(l) + '</div>').join('')}</div>` : '') + photosBtn;
   }
   let h = '<div class="job">';
   if (J.type) h += `<span class="jtype ${TYPE_CLASS[J.type] || ''}">${esc(J.type)}</span>`;
@@ -524,6 +525,7 @@ function jobBody(ev) {
   J.details.forEach(d => { h += `<div class="detail">${withCalls(d)}</div>`; });
   const realMats = J.materials.filter(m => !/^materials?:\s*none\.?$/i.test(m));
   if (J.est) h += `<div class="meta">${esc(J.est)}</div>`;
+  h += photosBtn;
   if (J.main) {
     const m = J.main;
     h += `<div class="contact"><div class="clabel">Contact</div><div class="cname">${esc(m.name)}${m.org ? ` <span class="corg">${esc(m.org)}</span>` : ''}${m.label && !m.phones.length ? ` <span class="corg">(${esc(m.label)})</span>` : ''}</div>`;
@@ -600,6 +602,69 @@ function renderMain() {
 }
 function render() { renderHead(); renderBar(); renderMain(); }
 
+/* ---------- job photos viewer (Colby 12/5: see the job's photos before an install) ---------- */
+S.thumbs = new Map(); S.big = new Map();
+async function openGallery(ev) {
+  const s = { type: 'gallery', evId: ev.id, title: ev.title, files: null, err: '', view: null };
+  openSheet(s);
+  try {
+    const j = await api('photos', { eventId: ev.id }, 45000);
+    if (S.sheet !== s) return;
+    s.files = j.files || [];
+    renderSheet();
+    loadThumbs(s);
+  } catch (e) {
+    if (S.sheet !== s) return;
+    s.err = navigator.onLine === false ? 'No signal - job photos need signal to load.' : 'Could not load the photos (' + (e.message || e) + '). Try again in a moment.';
+    renderSheet();
+  }
+}
+async function loadThumbs(s) {
+  const need = s.files.map(f => f.id).filter(id => !S.thumbs.has(id));
+  for (let i = 0; i < need.length; i += 12) {
+    if (S.sheet !== s) return;
+    try {
+      const j = await api('thumbs', { eventId: s.evId, ids: need.slice(i, i + 12), size: 400 }, 60000);
+      (j.thumbs || []).forEach(t => {
+        if (!t.data) return;
+        S.thumbs.set(t.id, t.data);
+        const im = document.querySelector('#sheet img[data-id="' + t.id + '"]');
+        if (im) im.src = t.data;
+      });
+    } catch (e) { /* the rest stay grey; reopening tries again */ }
+  }
+}
+async function loadBig(s, i) {
+  const f = s.files[i];
+  if (!f || S.big.has(f.id)) return;
+  try {
+    const j = await api('thumbs', { eventId: s.evId, ids: [f.id], size: 1600 }, 60000);
+    const t = (j.thumbs || [])[0];
+    if (!t || !t.data) return;
+    S.big.set(f.id, t.data);
+    while (S.big.size > 10) S.big.delete(S.big.keys().next().value);   // keep the phone's memory small
+    if (S.sheet === s && s.view === i) { const im = $('#gbig'); if (im) im.src = t.data; }
+  } catch (e) { /* the small picture stays */ }
+}
+function galleryHtml(s) {
+  let h = `<div class="actions top"><button class="alt" data-a="cancel">Close</button></div><h3>Job photos</h3><div class="sub">${esc(s.title)}</div>`;
+  if (!s.files) return h + `<div class="msg">${s.err ? esc(s.err) : 'Loading the photos…'}</div>`;
+  if (!s.files.length) return h + '<div class="msg">No photos in this job\'s folder yet.</div>';
+  if (s.view != null) {
+    const f = s.files[s.view];
+    return h + `<div class="gv"><img id="gbig" alt="" src="${S.big.get(f.id) || S.thumbs.get(f.id) || ''}"></div>
+      <div class="gname">${esc(f.where || 'Job folder')} · ${esc(f.name)}${f.pdf ? ' (scan, first page)' : ''} - ${s.view + 1} of ${s.files.length}</div>
+      <div class="actions"><button class="alt" data-a="gprev" ${s.view ? '' : 'disabled'}>‹ Prev</button><button class="alt" data-a="gback">All photos</button><button class="alt" data-a="gnext" ${s.view < s.files.length - 1 ? '' : 'disabled'}>Next ›</button></div>`;
+  }
+  let last = null, grid = '';
+  s.files.forEach((f, i) => {
+    const w = f.where || 'Job folder';
+    if (w !== last) { grid += (last == null ? '' : '</div>') + `<div class="gh">${esc(w)}</div><div class="gal">`; last = w; }
+    grid += `<button class="gi" data-a="gview" data-v="${i}"><img data-id="${esc(f.id)}" alt="" src="${S.thumbs.get(f.id) || ''}">${f.pdf ? '<span>Scan</span>' : ''}</button>`;
+  });
+  return h + `<div class="meta">${plural(s.files.length, 'photo')} · tap one to see it full size</div>` + grid + '</div>';
+}
+
 /* ---------- the pop-up sheets ---------- */
 function openSheet(s) { S.sheet = s; renderSheet(); }
 function closeSheet() {
@@ -632,6 +697,8 @@ function renderSheet() {
     h = `<h3>${s.which === 'in' ? 'Time in' : 'Time out'}</h3><div class="sub">${esc(s.title)}<br>${esc(dayLabel(s.day))}</div>
       <input type="time" id="tval" value="${esc(s.value)}">
       <div class="actions"><button class="alt" data-a="cancel">Cancel</button><button data-a="savetime">Save</button></div>`;
+  } else if (s.type === 'gallery') {
+    h = galleryHtml(s);
   } else if (s.type === 'room') {
     const rooms = S.meta.rooms.concat((S.myRooms || []).filter(r => !S.meta.rooms.includes(r)));
     h = `<h3>Which room?</h3><div class="sub">${esc(s.title)}${s.later ? '<br>For the photos that have no room.' : ''}</div>
@@ -640,7 +707,7 @@ function renderSheet() {
       ${s.later ? '' : '<div class="prog" id="prog"></div>'}
       <div class="actions"><button class="alt" data-a="${s.later ? 'cancel' : 'skip'}">${s.later ? 'Cancel' : 'Skip'}</button></div>`;
   }
-  el.innerHTML = '<div class="pane" role="dialog">' + h + '</div>';
+  el.innerHTML = '<div class="pane' + (s.type === 'gallery' ? ' full' : '') + '" role="dialog">' + h + '</div>';
   el.hidden = false;
   if (s.type === 'room' && !s.later) progress(s.batch);
 }
@@ -709,6 +776,13 @@ async function onTap(a, v, evId, el) {
     case 'skip': closeSheet(); return;
     case 'cancel': closeSheet(); return;
     case 'roomlater': if (ev) openSheet({ type: 'room', evId: ev.id, title: ev.title, later: true }); return;
+    case 'gallery': if (ev) return openGallery(ev); return;
+    case 'gview': s.view = Number(v); renderSheet(); return loadBig(s, s.view);
+    case 'gprev': case 'gnext': {
+      s.view = Math.min(s.files.length - 1, Math.max(0, s.view + (a === 'gnext' ? 1 : -1)));
+      renderSheet(); loadBig(s, s.view); if (a === 'gnext') loadBig(s, s.view + 1); return;
+    }
+    case 'gback': s.view = null; renderSheet(); return;
   }
 }
 document.addEventListener('click', e => {
