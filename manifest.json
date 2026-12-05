@@ -1,11 +1,11 @@
 {
-  "name": "AGM Crew - phone test",
-  "short_name": "AGM Test",
+  "name": "AGM Crew",
+  "short_name": "AGM Crew",
   "display": "standalone",
   "background_color": "#f4f6f9",
   "theme_color": "#1f5fa8",
   "icons": [
     { "src": "icon-180.png", "sizes": "180x180", "type": "image/png" },
-    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
   ]
 }

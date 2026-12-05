@@ -5,70 +5,107 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="AGM Test">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="AGM Crew">
 <meta name="theme-color" content="#1f5fa8">
+<meta name="robots" content="noindex">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon-180.png">
-<title>AGM Crew - phone test</title>
+<title>AGM Crew</title>
 <style>
-  :root { --blue:#1f5fa8; --ink:#1d2430; --soft:#5b6472; --line:#dfe3ea; --bg:#f4f6f9; --ok:#1e7b46; --warn:#a86400; --bad:#b3261e; }
-  * { box-sizing:border-box; }
-  body { margin:0; font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; color:var(--ink); background:var(--bg); font-size:16px; }
-  header { background:var(--blue); color:#fff; padding:calc(env(safe-area-inset-top) + 10px) 14px 10px; position:sticky; top:0; z-index:5; }
-  header h1 { margin:0; font-size:18px; }
-  header .sub { font-size:13px; opacity:.9; margin-top:2px; }
-  #bar { padding:10px 14px; font-weight:600; font-size:15px; position:sticky; top:62px; z-index:4; }
-  #bar.ok { background:#e3f4ea; color:var(--ok); }
-  #bar.wait { background:#fff1d6; color:var(--warn); }
-  #bar.bad { background:#fde3e1; color:var(--bad); }
-  main { padding:10px 12px 40px; }
-  .card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:12px; margin:0 0 12px; }
-  .card h2 { font-size:16px; margin:0 0 4px; }
+  :root { --blue:#1f5fa8; --blue2:#e8eef7; --ink:#1d2430; --soft:#5b6472; --line:#dfe3ea; --bg:#f4f6f9; --card:#fff;
+          --ok:#1e7b46; --okbg:#e3f4ea; --warn:#a86400; --warnbg:#fff1d6; --bad:#b3261e; --badbg:#fde3e1; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html { -webkit-text-size-adjust:100%; }
+  body { margin:0; font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; color:var(--ink); background:var(--bg); font-size:16px; line-height:1.35; }
+  header { background:var(--blue); color:#fff; padding:calc(env(safe-area-inset-top) + 8px) 12px 8px; position:sticky; top:0; z-index:5; }
+  .hrow { display:flex; align-items:center; gap:8px; }
+  .hrow h1 { margin:0; font-size:18px; flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #stamp { font-size:12px; opacity:.9; background:none; border:0; color:#fff; padding:4px 0 4px 6px; font-weight:500; }
+  .nav { display:flex; gap:6px; margin-top:8px; align-items:center; }
+  .nav button { flex:0 0 auto; background:rgba(255,255,255,.16); color:#fff; padding:8px 11px; font-size:15px; }
+  .nav button:disabled { opacity:.35; }
+  .nav input[type=date] { flex:1; min-width:0; font:inherit; font-size:15px; border:0; border-radius:10px; padding:7px 8px; background:#fff; color:var(--ink); }
+  #bar { padding:9px 12px; font-weight:600; font-size:14px; }
+  #bar.ok { background:var(--okbg); color:var(--ok); }
+  #bar.wait { background:var(--warnbg); color:var(--warn); }
+  #bar.bad { background:var(--badbg); color:var(--bad); }
+  main { padding:10px 10px calc(env(safe-area-inset-bottom) + 40px); max-width:640px; margin:0 auto; }
+  .dayname { font-weight:700; font-size:17px; margin:2px 2px 8px; }
+  .msg { color:var(--soft); text-align:center; padding:26px 10px; }
+  .flag { background:var(--warnbg); color:var(--warn); border-radius:12px; padding:10px 12px; margin:0 0 10px; font-weight:600; font-size:15px; }
+  .flag button { display:block; background:none; border:0; color:var(--warn); text-decoration:underline; padding:4px 0; font-weight:600; text-align:left; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:12px; margin:0 0 12px; }
+  .card.closed { border-left:5px solid var(--ok); }
+  .card.needs { border-left:5px solid var(--warn); }
+  .top { display:flex; gap:10px; align-items:flex-start; }
+  .stop { flex:0 0 30px; height:30px; border-radius:50%; background:var(--blue); color:#fff; font-weight:700; display:flex; align-items:center; justify-content:center; font-size:15px; }
+  .top h2 { font-size:16px; margin:1px 0 0; word-break:break-word; }
   .when { color:var(--soft); font-size:14px; }
-  .info { font-size:14px; color:var(--soft); margin:6px 0 0; white-space:pre-line; }
-  a.tel { color:var(--blue); font-weight:600; }
-  a.where { display:block; margin-top:4px; color:var(--blue); font-size:14px; }
-  .btns { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
-  button, label.btn { font:inherit; font-size:15px; font-weight:600; border:0; border-radius:10px; padding:11px 14px; background:var(--blue); color:#fff; cursor:pointer; }
-  button.alt, label.btn.alt { background:#e8eef7; color:var(--blue); }
-  input[type=file] { display:none; }
-  .done { color:var(--ok); font-size:14px; margin-top:8px; }
-  #log { font-size:13px; color:var(--soft); }
-  #log div { padding:4px 0; border-bottom:1px solid var(--line); }
-  .small { font-size:13px; color:var(--soft); }
-  dialog { border:0; border-radius:14px; width:min(92vw,420px); padding:16px; }
-  dialog h3 { margin:0 0 10px; }
-  dialog .btns button { flex:1; }
-  textarea { width:100%; font:inherit; font-size:15px; border:1px solid var(--line); border-radius:8px; padding:8px; min-height:70px; }
+  a.where { display:inline-block; margin-top:6px; color:var(--blue); font-size:15px; font-weight:600; }
+  .lines { font-size:14px; color:var(--ink); margin:8px 0 0; padding:8px 10px; background:#f7f8fb; border-radius:10px; }
+  .lines div { padding:1px 0; word-break:break-word; }
+  a.tel { color:var(--blue); font-weight:700; white-space:nowrap; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:9px; }
+  .chip { font-size:13px; font-weight:600; border-radius:20px; padding:4px 9px; background:#eef1f5; color:var(--soft); }
+  .chip.g { background:var(--okbg); color:var(--ok); }
+  .chip.y { background:var(--warnbg); color:var(--warn); }
+  .chip.r { background:var(--badbg); color:var(--bad); }
+  .btns { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px; }
+  .btns .wide { grid-column:1 / -1; }
+  button, label.btn { font:inherit; font-size:15px; font-weight:600; border:0; border-radius:11px; padding:12px 10px; background:var(--blue); color:#fff; cursor:pointer; text-align:center; }
+  button.alt, label.btn.alt { background:var(--blue2); color:var(--blue); }
+  button.set { background:var(--okbg); color:var(--ok); }
+  button:disabled { opacity:.45; }
+  button.link { background:none; color:var(--blue); padding:6px 0; font-size:14px; text-decoration:underline; text-align:left; }
+  input[type=file] { position:absolute; width:1px; height:1px; opacity:0; pointer-events:none; }
+  .row { background:var(--card); border:1px dashed var(--line); border-radius:12px; padding:9px 12px; margin:0 0 10px; color:var(--soft); font-size:14px; }
+  details.sent { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:10px 12px; margin-top:16px; }
+  details.sent summary { font-weight:600; color:var(--ok); cursor:pointer; }
+  details.sent div { font-size:13px; color:var(--soft); padding:5px 0; border-bottom:1px solid var(--line); }
+  .ver { font-size:12px; color:var(--soft); text-align:center; margin-top:16px; }
+  #sheet { position:fixed; inset:0; background:rgba(20,26,36,.45); z-index:20; display:flex; align-items:flex-end; justify-content:center; }
+  #sheet[hidden] { display:none; }
+  .pane { background:#fff; width:100%; max-width:560px; border-radius:18px 18px 0 0; padding:16px 14px calc(env(safe-area-inset-bottom) + 16px); max-height:88vh; overflow:auto; }
+  .pane h3 { margin:0 0 4px; font-size:18px; }
+  .pane .sub { color:var(--soft); font-size:14px; margin-bottom:10px; word-break:break-word; }
+  .lb { display:block; font-weight:700; font-size:14px; margin:12px 0 6px; }
+  .pick { display:flex; flex-wrap:wrap; gap:8px; }
+  .pick button { background:var(--blue2); color:var(--blue); padding:10px 12px; }
+  .pick button[aria-pressed=true] { background:var(--blue); color:#fff; }
+  .pick.big button { flex:1; padding:14px 8px; }
+  .pick.big button[data-v="Done"][aria-pressed=true] { background:var(--ok); }
+  .pick.big button[data-v="Partly"][aria-pressed=true] { background:var(--warn); }
+  .pick.big button[data-v="Not done"][aria-pressed=true] { background:var(--bad); }
+  .step { display:flex; align-items:center; gap:12px; }
+  .step .v { min-width:70px; text-align:center; font-weight:700; }
+  .step button { width:48px; }
+  textarea, .pane input[type=text], .pane input[type=time] { width:100%; font:inherit; font-size:16px; border:1px solid var(--line); border-radius:10px; padding:10px; }
+  textarea { min-height:96px; resize:vertical; }
+  .actions { display:flex; gap:8px; margin-top:14px; }
+  .actions button { flex:1; }
+  .typed { display:flex; gap:8px; margin-top:10px; }
+  .typed input { flex:1; }
+  .typed button { flex:0 0 auto; }
+  .prog { font-size:14px; color:var(--warn); font-weight:600; margin-top:10px; min-height:18px; }
+  #toast { position:fixed; left:12px; right:12px; bottom:calc(env(safe-area-inset-bottom) + 14px); background:#1d2430; color:#fff; border-radius:12px; padding:12px 14px; font-size:15px; z-index:30; text-align:center; }
+  #toast[hidden] { display:none; }
 </style>
 </head>
 <body>
 <header>
-  <h1>AGM Crew - phone test</h1>
-  <div class="sub" id="sub">Loading...</div>
+  <div class="hrow"><h1 id="who">AGM Crew</h1><button id="stamp" data-a="refresh"></button></div>
+  <div class="nav">
+    <button data-a="prev" id="prevB" aria-label="Previous day">‹</button>
+    <button data-a="today">Today</button>
+    <input type="date" id="dayIn" aria-label="Pick a day">
+    <button data-a="next" id="nextB" aria-label="Next day">›</button>
+  </div>
 </header>
-<div id="bar" class="ok">Starting...</div>
-<main>
-  <div id="jobs"></div>
-  <div class="card">
-    <h2>What was sent</h2>
-    <div id="log"><div>Nothing yet.</div></div>
-  </div>
-  <p class="small" id="ver"></p>
-</main>
-
-<dialog id="closeDlg">
-  <h3 id="closeTitle">Close-out</h3>
-  <div class="btns">
-    <button data-r="Done">Done</button>
-    <button data-r="Partly" class="alt">Partly</button>
-    <button data-r="Not done" class="alt">Not done</button>
-  </div>
-  <p class="small">Note (optional)</p>
-  <textarea id="closeNote"></textarea>
-  <div class="btns"><button class="alt" id="closeCancel">Cancel</button></div>
-</dialog>
-
+<div id="bar" class="ok">Starting…</div>
+<main id="main"></main>
+<div id="sheet" hidden></div>
+<div id="toast" hidden></div>
 <script src="app.js"></script>
 </body>
 </html>
