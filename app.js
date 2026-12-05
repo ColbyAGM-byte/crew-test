@@ -3,7 +3,7 @@
 // finished the next time the app is opened. An item leaves the phone only after Google confirms it.
 'use strict';
 
-const VERSION = '1.1.1';
+const VERSION = '1.2';
 const P = new URLSearchParams(location.search);
 let KEY = P.get('k') || '', DEPLOY = P.get('a') || '';
 try {
@@ -505,6 +505,49 @@ function timeBtn(ev, which, canTap) {
   if (canTap) return `<button data-a="t${which}" data-ev="${esc(ev.id)}">${label}<br><small>tap = now</small></button>`;
   return `<button class="alt" data-a="tedit" data-v="${which}" data-ev="${esc(ev.id)}">${label}<br><small>type a time</small></button>`;
 }
+/* ---------- the job's details, sorted for the crew (job.js) ---------- */
+const TYPE_CLASS = { INSTALL: 'ti', MEASURE: 'tm', 'RE MEASURE': 'tm', REMEASURE: 'tm', ASSESS: 'tm', ASSESSMENT: 'tm', ESTIMATE: 'tm', 'SERVICE CALL': 'ts', REPAIR: 'ts' };
+const callLink = p => `<a class="tel" href="tel:+1${p.digits}">${esc(p.show)}</a>${p.label && p.label !== 'bus' ? ` <span class="pl">${esc(p.label)}</span>` : ''}`;
+function fold(key, summary, inner, cls) {
+  return `<details class="${cls || 'fold'}" data-k="${esc(key)}"${S.openDet && S.openDet.has(key) ? ' open' : ''}><summary>${summary}</summary>${inner}</details>`;
+}
+function jobBody(ev) {
+  const lines = ev.lines || [];
+  let J;
+  try { J = typeof parseJob === 'function' ? parseJob(lines, { callAhead: ev.callAhead || [] }) : null; } catch (e) { J = null; }
+  if (!J || (!J.type && !J.main)) {   // not in the usual shape: show it as written
+    return lines.length ? `<div class="lines">${lines.map(l => '<div>' + withCalls(l) + '</div>').join('')}</div>` : '';
+  }
+  let h = '<div class="job">';
+  if (J.type) h += `<span class="jtype ${TYPE_CLASS[J.type] || ''}">${esc(J.type)}</span>`;
+  h += `<div class="scope">${withCalls(J.scope)}</div>`;
+  J.details.forEach(d => { h += `<div class="detail">${withCalls(d)}</div>`; });
+  const realMats = J.materials.filter(m => !/^materials?:\s*none\.?$/i.test(m));
+  if (J.est) h += `<div class="meta">${esc(J.est)}</div>`;
+  if (J.main) {
+    const m = J.main;
+    h += `<div class="contact"><div class="clabel">Contact</div><div class="cname">${esc(m.name)}${m.org ? ` <span class="corg">${esc(m.org)}</span>` : ''}${m.label && !m.phones.length ? ` <span class="corg">(${esc(m.label)})</span>` : ''}</div>`;
+    if (m.phones.length) h += `<div class="cphones">${m.phones.map(callLink).join('<span class="sep">·</span>')}</div>`;
+    else if (m.note) h += `<div class="meta">${esc(m.note)}</div>`;
+    if (J.others.length) {
+      const allSame = J.others.every(o => o.same);
+      const names = J.others.map(o => o.name.split(' ')[0]).slice(0, 3).join(', ');
+      const sum = `${plural(J.others.length, 'other contact')}${allSame ? ` (${esc(names)} - same number)` : ''}`;
+      const rows = J.others.map(o => `<div class="orow"><span class="oname">${esc(o.name)}</span>${o.label && o.label !== 'contacts' ? ` <span class="corg">(${esc(o.label)})</span>` : ''} ${o.phones.length ? o.phones.map(callLink).join(' ') : `<span class="pl">${esc(o.note || 'no number')}</span>`}${o.same ? ' <span class="pl">same number</span>' : ''}</div>`).join('');
+      h += fold(ev.id + ':others', sum, rows, 'fold others');
+    }
+    h += '</div>';
+  }
+  if (J.access.length || J.callAhead.length) {
+    h += '<div class="access">';
+    if (J.access.length) h += `<div class="alabel">Access</div>${J.access.map(a => `<div>${withCalls(a)}</div>`).join('')}`;
+    if (J.callAhead.length) h += `<div class="alabel">Call ahead</div>${J.callAhead.map(a => `<div>${withCalls(a)}</div>`).join('')}`;
+    h += '</div>';
+  }
+  if (realMats.length) h += fold(ev.id + ':mats', 'Materials and orders (' + realMats.length + ')', realMats.map(x => `<div class="detail">${esc(x)}</div>`).join(''));
+  h += fold(ev.id + ':all', 'All job details', `<div class="lines">${lines.map(l => '<div>' + withCalls(l) + '</div>').join('')}</div>`);
+  return h + '</div>';
+}
 function card(ev, isToday, isPast) {
   const c = ev.close, p = ev.pend || {};
   const needs = ev.tout && !c;
@@ -520,7 +563,7 @@ function card(ev, isToday, isPast) {
   return `<div class="card${c ? ' closed' : needs ? ' needs' : ''}" id="c-${esc(ev.id)}">
     <div class="top"><span class="stop">${ev.stop}</span><div><div class="when">${esc(t12(ev.start))}${ev.end ? ' – ' + esc(t12(ev.end)) : ''}</div><h2>${esc(ev.title)}</h2></div></div>
     ${ev.where ? `<a class="where" data-map="${esc(ev.where)}" href="${esc(mapsLink(ev.where))}" target="_blank" rel="noopener">📍 ${esc(ev.where)}</a>` : ''}
-    ${ev.lines && ev.lines.length ? `<div class="lines">${ev.lines.map(l => '<div>' + withCalls(l) + '</div>').join('')}</div>` : ''}
+    ${jobBody(ev)}
     ${chips.length ? `<div class="chips">${chips.join('')}</div>` : ''}
     <div class="btns">
       ${future ? '' : timeBtn(ev, 'in', isToday) + timeBtn(ev, 'out', isToday)}
@@ -692,7 +735,12 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('input', e => { if (e.target.id === 'txt' && S.sheet) S.sheet.note = e.target.value; });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'roomTxt') { e.preventDefault(); onTap('roomtyped'); } });
-document.addEventListener('toggle', e => { if (e.target.classList && e.target.classList.contains('sent')) S.openLog = e.target.open; }, true);
+document.addEventListener('toggle', e => {
+  const t = e.target;
+  if (!t.classList) return;
+  if (t.classList.contains('sent')) S.openLog = t.open;
+  if (t.dataset && t.dataset.k) { S.openDet = S.openDet || new Set(); if (t.open) S.openDet.add(t.dataset.k); else S.openDet.delete(t.dataset.k); }
+}, true);
 document.addEventListener('change', e => {
   if (e.target.id === 'dayIn') { goDay(e.target.value); return; }
   const inp = e.target.closest('input[type=file][data-ev]');

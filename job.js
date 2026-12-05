@@ -1,0 +1,95 @@
+// AGM Crew App - reads a job's Block 1 lines (as the scheduling runs write them) and sorts them for the crew:
+// job type + scope, one main contact (others folded), access, call-ahead, materials; office-only lines hidden.
+// Anything it cannot place is still shown under "All job details", so nothing is ever lost from view.
+'use strict';
+
+const PHONE_RE = /(\+?1[\s.-]?)?\(?\b(\d{3})\)?[\s.-]?(\d{3})[\s.-]?(\d{4})\b/g;
+const TYPE_RE = /^(install(?:ation)?|re-?measure|measure|service call|assess(?:ment)?|repair|delivery|pick-?up|estimate|re-?install|remove|removal|return visit|follow[- ]up|warranty|inspection|replace(?:ment)?)\b\s*(\([^)]*\))?\s*[-:–]\s*/i;
+const HIDE_RE = /^(date received|customer requested|on site:|cust\. ?#|ticket|quote \d|status:)/i;
+const ACCESS_RE = /^(access|gate|key ?box|lock ?box|code|parking|entry)\b/i;
+const EST_RE = /^est(\.|imated\b)/i;
+const MAT_RE = /^(materials?\b|trulite|basco|fhc|cgp|obe|sea\b|strybuc|crl|c\.r\. laurence|easton|vitro|cardinal|guardian)|\b(PO \S+.*\bSO|SO\d{5,}|ship date|req\. date|stock order|backordered|b\/o)\b/i;
+const CONTACT_START_RE = /^(homeowner|site|contacts?|owner|tenant|manager|super(intendent)?|builder|on site)\s*:/i;
+const INVOICE_RE = /invoic|billing|accounts? payable|\bA\/?P\b|\bPO and\b|purchase order|statements?\b|\bstore \d|\baccount \d|remit/i;
+const CALL_AHEAD_RE = /\bcall(ed)?[- ]?ahead\b|\bcall (them |her |him |us |the customer )?(before|first)\b|\bheads?[- ]up\b|\b(\d+|an?|one|two|three)\s*[- ]?(min(ute)?s?|hours?|hrs?)\s*(notice|ahead|before|heads|call|prior|warning)\b/i;
+
+function phonesIn(text) {
+  const out = [];
+  String(text).replace(PHONE_RE, (m, c, a, b, d, off, whole) => {
+    const before = whole.slice(Math.max(0, off - 12), off).toLowerCase();
+    const label = (/(cell|mobile|home|work|bus\.?|office|fax|main)\W*$/.exec(before) || [])[1] || '';
+    if (label !== 'fax') out.push({ show: a + '-' + b + '-' + d, digits: a + b + d, label: label.replace('.', '') });
+    return m;
+  });
+  return out;
+}
+
+/** One contact line -> [{name, org, phones, note, office, invoice, main}] */
+function contactSegments(line) {
+  let text = String(line).trim(), org = '', label = '';
+  const lead = CONTACT_START_RE.exec(text);
+  if (lead) { label = lead[1].toLowerCase(); text = text.slice(lead[0].length).trim(); }
+  // "Company - Person, phone ..." : the part before the first " - " with no phone in it is the company or customer
+  const dash = text.indexOf(' - ');
+  if (!label && dash > 0 && !phonesIn(text.slice(0, dash)).length && dash < 70) { org = text.slice(0, dash).trim(); text = text.slice(dash + 3); }
+  const parts = text.split(/\.\s+(?=[A-Z])|;\s+|\s+·\s+|\bAlso on the ticket:\s*/).map(s => s.trim()).filter(Boolean);
+  return parts.map(p => {
+    const phones = phonesIn(p);
+    const isMain = /\(contact for (this job|scheduling)\)|^contact\b/i.test(p);
+    const office = /^(bus\.?|office|main)\b/i.test(p);
+    let name = p.replace(/^contact\s+/i, '').replace(/\([^)]*\)/g, ' ').split(/,|\s(?:cell|home|work|mobile)\b|(?=\+?1?[\s.-]?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4})/i)[0]
+      .replace(/\s+-\s+.*$/, '').replace(/[.:\s]+$/, '').trim();
+    if (office) name = 'Office';
+    if (!/[a-z]{2}/i.test(name)) name = 'Other number';
+    let note = '';
+    if (!phones.length) { note = p.replace(/^[^-]*-\s*/, '').trim(); if (note === p) note = ''; }
+    if (label === 'homeowner' || label === 'owner') note = note || 'homeowner';
+    if (label === 'site' || label === 'on site') note = note || 'on site';
+    return { name: name || label || 'Contact', org, phones, note, office, invoice: INVOICE_RE.test(p), main: isMain, label, raw: p };
+  });
+}
+
+/** lines: Block 1 lines; extra: {callAhead:[lines]} from Google's side */
+function parseJob(lines, extra) {
+  const job = { type: '', scope: '', details: [], est: '', materials: [], access: [], callAhead: [], main: null, others: [], hidden: [], raw: lines || [] };
+  if (!lines || !lines.length) return job;
+  const m = TYPE_RE.exec(lines[0]);
+  if (m) {
+    job.type = m[1].replace(/^installation$/i, 'install').toUpperCase().replace('-', ' ');
+    const s = lines[0].slice(m[0].length).trim();
+    job.scope = s.charAt(0).toUpperCase() + s.slice(1);
+  } else {
+    job.scope = lines[0];
+  }
+  let contacts = [], seenContact = false;
+  for (let i = 1; i < lines.length; i++) {
+    const L = lines[i].trim();
+    if (!L) continue;
+    if (HIDE_RE.test(L)) { job.hidden.push(L); continue; }
+    if (ACCESS_RE.test(L)) { job.access.push(L.replace(/^access\s*:\s*/i, '')); continue; }
+    if (EST_RE.test(L)) { job.est = L.replace(/\s*\(ticket line[^)]*\)/i, '').replace(/\.$/, ''); continue; }
+    if (MAT_RE.test(L) && !CONTACT_START_RE.test(L)) { job.materials.push(L); continue; }
+    if (CONTACT_START_RE.test(L) || phonesIn(L).length) { contacts = contacts.concat(contactSegments(L)); seenContact = true; continue; }
+    if (CALL_AHEAD_RE.test(L)) { job.callAhead.push(L); continue; }
+    if (!seenContact) job.details.push(L); else job.details.push(L);
+  }
+  (extra && extra.callAhead || []).forEach(c => { if (!job.callAhead.includes(c)) job.callAhead.push(c); });
+  job.callAhead = job.callAhead.filter(c => !/^\D*\b30\s*min/i.test(c) || /\b(hour|hr|45|60|90)\b/i.test(c));
+
+  // invoicing contacts go, unless that would leave no one to call (Colby 12/5)
+  const keep = contacts.filter(c => !c.invoice);
+  const pool = keep.some(c => c.phones.length) ? keep : contacts;
+  // a piece with no number stays only if it names who is on site or the homeowner ("Site: his nephew MJ")
+  const people = pool.filter(c => c.phones.length || (c.label && c.name && c.name !== c.label));
+  job.main = people.find(c => c.main && c.phones.length) || people.find(c => c.phones.length && !c.office && c.label !== 'homeowner')
+          || people.find(c => c.phones.length) || people[0] || null;
+  if (job.main && !job.main.org && !job.main.label) job.main.org = (contacts.find(c => c.org && !c.label) || {}).org || '';
+  const mainDigits = new Set(job.main ? job.main.phones.map(p => p.digits) : []);
+  const rank = c => (c.office ? 2 : c.label ? 1 : 0);
+  job.others = people.filter(c => c !== job.main).map(c => Object.assign(c, {
+    same: c.phones.length > 0 && c.phones.every(p => mainDigits.has(p.digits))
+  })).sort((a, b) => rank(a) - rank(b));
+  return job;
+}
+
+if (typeof module !== 'undefined') module.exports = { parseJob, phonesIn };
