@@ -3,7 +3,7 @@
 // finished the next time the app is opened. An item leaves the phone only after Google confirms it.
 'use strict';
 
-const VERSION = '1.3.1';
+const VERSION = '1.4';
 const P = new URLSearchParams(location.search);
 let KEY = P.get('k') || '', DEPLOY = P.get('a') || '';
 try {
@@ -536,7 +536,12 @@ function jobBody(ev) {
   let h = '<div class="job">';
   if (J.type) h += `<span class="jtype ${TYPE_CLASS[J.type] || ''}">${esc(J.type)}</span>`;
   h += `<div class="scope">${withCalls(J.scope)}</div>`;
-  J.details.forEach(d => { h += `<div class="detail">${withCalls(d)}</div>`; });
+  let un = null;
+  try { un = typeof unitOf === 'function' ? unitOf(ev.where, ev.lines, ev.title) : null; } catch (e) { un = null; }
+  J.details.forEach(d => {
+    if (un && d.length < 60 && d.toUpperCase().includes(un.label.split(' ').slice(1).join(' '))) return;   // already in the unit badge
+    h += `<div class="detail">${withCalls(d)}</div>`;
+  });
   const realMats = J.materials.filter(m => !/^materials?:\s*none\.?$/i.test(m));
   if (J.est) h += `<div class="meta">${esc(J.est)}</div>`;
   h += photosBtn;
@@ -564,6 +569,11 @@ function jobBody(ev) {
   h += fold(ev.id + ':all', 'All job details', `<div class="lines">${lines.map(l => '<div>' + withCalls(l) + '</div>').join('')}</div>`);
   return h + '</div>';
 }
+function unitBadge(ev) {
+  let u = null;
+  try { u = typeof unitOf === 'function' ? unitOf(ev.where, ev.lines, ev.title) : null; } catch (e) { u = null; }
+  return u ? `<div class="unit"><span class="ubadge">${esc(u.label)}</span>${u.place ? ` <span class="uplace">${esc(u.place)}</span>` : ''}</div>` : '';
+}
 function card(ev, isToday, isPast) {
   const c = ev.close, p = ev.pend || {};
   const needs = ev.tout && !c;
@@ -577,7 +587,7 @@ function card(ev, isToday, isPast) {
   const noRoom = (ev.noRoom || 0) + (p.noRoom || 0);
   const future = !isToday && !isPast;
   return `<div class="card${c ? ' closed' : needs ? ' needs' : ''}" id="c-${esc(ev.id)}">
-    <div class="top"><span class="stop">${ev.stop}</span><div><div class="when">${esc(t12(ev.start))}${ev.end ? ' – ' + esc(t12(ev.end)) : ''}</div><h2>${esc(ev.title)}</h2></div></div>
+    <div class="top"><span class="stop">${ev.stop}</span><div><div class="when">${esc(t12(ev.start))}${ev.end ? ' – ' + esc(t12(ev.end)) : ''}</div><h2>${esc(ev.title)}</h2>${unitBadge(ev)}</div></div>
     ${ev.where ? `<a class="where" data-map="${esc(ev.where)}" href="${esc(mapsLink(ev.where))}" target="_blank" rel="noopener">📍 ${esc(ev.where)}</a>` : ''}
     ${jobBody(ev)}
     ${chips.length ? `<div class="chips">${chips.join('')}</div>` : ''}

@@ -92,4 +92,29 @@ function parseJob(lines, extra) {
   return job;
 }
 
-if (typeof module !== 'undefined') module.exports = { parseJob, phonesIn };
+/** Unit / room / lot for a job, from the address, the job lines or the title (Colby 12/5: make the unit stand out). */
+const UNIT_RE = /\b(unit|apt\.?|apartment|suite|ste\.?|room|rm\.?|villa|bldg\.?|building|lot)\s*#?\s*([A-Z]\s\d+\b|[A-Z]?\d[\w-]*|[A-Z][\w]?-?\d[\w-]*)/i;
+function unitOf(where, lines, title) {
+  const tryText = (t, hashOk) => {
+    if (!t) return null;
+    let m = UNIT_RE.exec(t);
+    if (m) {
+      const kind = m[1].replace(/\.$/, '').toUpperCase().replace(/^(APT|APARTMENT)$/, 'UNIT').replace(/^(STE|SUITE)$/, 'SUITE').replace(/^RM$/, 'ROOM').replace(/^BLDG$/, 'BUILDING');
+      const before = t.slice(0, m.index).replace(/[,\s#-]+$/, '').trim();
+      return { label: kind + ' ' + m[2].toUpperCase(), place: before && !/\d{3,}/.test(before.split(',').pop()) ? before.split(',').pop().trim() : '' };
+    }
+    m = hashOk ? /([A-Za-z][A-Za-z .'&]{2,40}?)\s*#\s*([A-Z]?\d[\w-]*)/.exec(t) : null;   // "Camelot By The Sea #714" - the address only
+    if (m && !/\b(bath|lite|panel|door|window|option|p)\s*$/i.test(m[1])) return { label: 'UNIT ' + m[2].toUpperCase(), place: m[1].trim() };
+    return null;
+  };
+  const fromWhere = tryText(where, true);
+  const fromLines = (lines || []).slice(1).map(l => tryText(l, false)).find(Boolean);   // never the scope line ("Bath #4")
+  const best = fromWhere || fromLines || tryText(title, false);
+  if (best && !best.place) {
+    const other = [fromWhere, fromLines].find(x => x && x.place && x.label === best.label);
+    if (other) best.place = other.place;
+  }
+  return best;
+}
+
+if (typeof module !== 'undefined') module.exports = { parseJob, phonesIn, unitOf };
