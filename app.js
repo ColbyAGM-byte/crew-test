@@ -3,7 +3,7 @@
 // finished the next time the app is opened. An item leaves the phone only after Google confirms it.
 'use strict';
 
-const VERSION = '1.6';
+const VERSION = '1.7';
 const P = new URLSearchParams(location.search);
 let KEY = P.get('k') || '', DEPLOY = P.get('a') || '';
 try {
@@ -759,7 +759,7 @@ function miles(a, b) {
 }
 const daysSince = d => d ? Math.max(0, Math.round((toDate(today()) - toDate(d)) / 864e5)) : null;
 async function openNearby() {
-  const s = { type: 'nearby', data: null, err: '', sort: 'near', pos: null, posErr: '' };
+  const s = { type: 'nearby', data: null, err: '', sort: 'near', pos: null, posErr: '', scope: (await kvGet('nbScope')) || 'mine' };
   const c = await kvGet('nearby');
   if (c) s.data = c;
   openSheet(s);
@@ -780,20 +780,22 @@ async function openNearby() {
 function nearbyHtml(s) {
   let h = `<div class="actions top"><button class="alt" data-a="cancel">Close</button></div><h3>Nearby measures</h3>`;
   const d = s.data;
-  h += `<div class="sub">Every crew · ${d ? esc(dayLabel(d.from)) + ' - ' + esc(dayLabel(d.to)) : 'next 3 weeks'}</div>`;
+  h += `<div class="sub">${s.scope === 'mine' ? 'Your calendar' : 'Every crew'} · ${d ? esc(dayLabel(d.from)) + ' - ' + esc(dayLabel(d.to)) : 'next 3 weeks'}</div>`;
+  h += `<div class="seg"><button data-a="nscope" data-v="mine" aria-pressed="${s.scope === 'mine'}">Mine</button><button data-a="nscope" data-v="all" aria-pressed="${s.scope === 'all'}">All crews</button></div>`;
   h += `<div class="seg"><button data-a="nsort" data-v="near" aria-pressed="${s.sort === 'near'}"${s.pos ? '' : ' disabled'}>Nearest</button><button data-a="nsort" data-v="old" aria-pressed="${s.sort === 'old'}">Waiting longest</button></div>`;
   if (s.posErr && !s.pos) h += `<div class="meta">${esc(s.posErr)}</div>`;
   else if (!s.pos) h += '<div class="meta">Finding where you are…</div>';
   if (s.err) h += `<div class="flag">${esc(s.err)}${d ? ' - showing the list from ' + esc(clock(d.at)) : ''}.</div>`;
   if (!d) return h + `<div class="msg">${s.err ? 'Nearby needs signal the first time.' : 'Loading every crew\'s measures…'}</div>`;
-  const list = d.jobs.map(j => {
+  const list = d.jobs.filter(j => s.scope === 'all' || j.mine).map(j => {
     const waitFrom = j.received || j.booked;
     return Object.assign({}, j, { mi: s.pos && j.lat != null ? miles(s.pos, j) : null, wait: daysSince(waitFrom) });
   });
   if (s.sort === 'near' && s.pos) list.sort((a, b) => (a.mi == null) - (b.mi == null) || a.mi - b.mi || (b.wait || 0) - (a.wait || 0));
   else list.sort((a, b) => (b.wait == null ? -1 : b.wait) - (a.wait == null ? -1 : a.wait) || (a.date < b.date ? -1 : 1));
-  if (!list.length) return h + '<div class="msg">No measures on any crew calendar in the next 3 weeks.</div>';
-  h += `<div class="meta">${plural(list.length, 'measure')} · miles are straight-line, not drive time</div>`;
+  if (!list.length) return h + `<div class="msg">No measures on ${s.scope === 'mine' ? 'your calendar' : 'any crew calendar'} in the next 3 weeks.</div>`;
+  const nAsk = list.filter(j => j.asks && (j.asks.req.length || j.asks.avail.length)).length;
+  h += `<div class="meta">${plural(list.length, 'measure')}${nAsk ? ` · <b class="askn">${nAsk} with a customer request</b>` : ''} · miles are straight-line, not drive time</div>`;
   list.forEach(j => {
     let J = null;
     try { J = typeof parseJob === 'function' ? parseJob(j.lines || [], {}) : null; } catch (e) { J = null; }
@@ -806,6 +808,7 @@ function nearbyHtml(s) {
       ${u ? `<div class="unit"><span class="ubadge">${esc(u.label)}</span>${u.place ? ` <span class="uplace">${esc(u.place)}</span>` : ''}</div>` : ''}
       ${J && J.scope ? `<div class="nbscope">${withCalls(J.scope)}</div>` : ''}
       ${w ? `<div class="nbwait">${w}</div>` : ''}
+      ${j.asks && (j.asks.req.length || j.asks.avail.length) ? `<div class="nbask"><div class="alabel">⚠ Customer asked for a day - check before calling</div>${j.asks.req.map(l => `<div><b>Requested:</b> ${esc(l.replace(/^fixed\s*[–-]?\s*(customer requested)?:?\s*/i, '').replace(/^customer requested:?\s*/i, ''))}</div>`).join('')}${j.asks.avail.map(l => `<div class="nbnote">Note: ${esc(l)}</div>`).join('')}</div>` : ''}
       ${J && J.main ? `<div class="nbc"><b>${esc(J.main.name)}</b> ${J.main.phones.map(callLink).join(' ')}</div>` : ''}
       ${j.where ? `<a class="where" data-map="${esc(j.where)}" href="${esc(mapsLink(j.where))}" target="_blank" rel="noopener">📍 ${esc(j.where)}</a>` : ''}
       ${fold('nb:' + j.id, 'All job details', `<div class="lines">${(j.lines || []).map(l => '<div>' + withCalls(l) + '</div>').join('')}</div>`)}
@@ -875,6 +878,7 @@ async function onTap(a, v, evId, el) {
     case 'refresh': return loadDay(S.day);
     case 'nearby': return openNearby();
     case 'nsort': { if (s && s.type === 'nearby') { s.sort = v; renderSheet(); } return; }
+    case 'nscope': { if (s && s.type === 'nearby') { s.scope = v; kvSet('nbScope', v); renderSheet(); } return; }
     case 'tab': {
       if ((v || '') === S.as) return;
       S.as = v || ''; S.vw = null; S.pc = S.pc || {};
