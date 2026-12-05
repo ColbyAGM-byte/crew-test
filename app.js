@@ -3,7 +3,7 @@
 // Google confirms it.
 'use strict';
 
-const VERSION = 'test 2';
+const VERSION = 'test 3';
 const P = new URLSearchParams(location.search);
 const KEY = P.get('k') || '';
 const DEPLOY = P.get('a') || '';
@@ -14,6 +14,9 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// Phone numbers in the job notes become tap-to-call links.
+const withCalls = text => esc(text).replace(/(\+?1[\s.-]?)?\(?(\d{3})\)?[\s.-]?(\d{3})[\s.-]?(\d{4})\b/g,
+  (m, c, a, b, d) => '<a class="tel" href="tel:+1' + a + b + d + '">' + m + '</a>');
 const hhmm = d => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 // ---------- phone storage (IndexedDB) ----------
@@ -87,7 +90,7 @@ function renderJobs() {
       <h2>${esc(j.title)}</h2>
       ${j.start ? `<div class="when">${esc(j.start)} - ${esc(j.end)}</div>` : ''}
       ${j.where ? `<a class="where" href="https://maps.apple.com/?q=${encodeURIComponent(j.where)}">${esc(j.where)}</a>` : ''}
-      ${j.info && j.info.length ? `<div class="info">${esc(j.info.join('\n'))}</div>` : ''}
+      ${j.info && j.info.length ? `<div class="info">${withCalls(j.info.join('\n'))}</div>` : ''}
       <div class="btns">
         <button data-act="in">Time in</button>
         <button data-act="out">Time out</button>
