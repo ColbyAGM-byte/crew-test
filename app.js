@@ -3,7 +3,7 @@
 // finished the next time the app is opened. An item leaves the phone only after Google confirms it.
 'use strict';
 
-const VERSION = '1.7';
+const VERSION = '1.7.1';
 const P = new URLSearchParams(location.search);
 let KEY = P.get('k') || '', DEPLOY = P.get('a') || '';
 try {
@@ -808,7 +808,7 @@ function nearbyHtml(s) {
       ${u ? `<div class="unit"><span class="ubadge">${esc(u.label)}</span>${u.place ? ` <span class="uplace">${esc(u.place)}</span>` : ''}</div>` : ''}
       ${J && J.scope ? `<div class="nbscope">${withCalls(J.scope)}</div>` : ''}
       ${w ? `<div class="nbwait">${w}</div>` : ''}
-      ${j.asks && (j.asks.req.length || j.asks.avail.length) ? `<div class="nbask"><div class="alabel">⚠ Customer asked for a day - check before calling</div>${j.asks.req.map(l => `<div><b>Requested:</b> ${esc(l.replace(/^fixed\s*[–-]?\s*(customer requested)?:?\s*/i, '').replace(/^customer requested:?\s*/i, ''))}</div>`).join('')}${j.asks.avail.map(l => `<div class="nbnote">Note: ${esc(l)}</div>`).join('')}</div>` : ''}
+      ${j.asks && (j.asks.req.length || j.asks.avail.length) ? `<div class="nbask"><div class="alabel">⚠ Customer asked for a day - check before calling</div>${j.asks.req.map(l => /^customer unavailable/i.test(l) ? `<div><b>Unavailable:</b> ${esc(l.replace(/^customer unavailable:?\s*/i, ''))}</div>` : `<div><b>Requested:</b> ${esc(l.replace(/^fixed\s*[–-]?\s*(customer requested)?:?\s*/i, '').replace(/^customer requested:?\s*/i, ''))}</div>`).join('')}${j.asks.avail.map(l => `<div class="nbnote">Note: ${esc(l)}</div>`).join('')}</div>` : ''}
       ${J && J.main ? `<div class="nbc"><b>${esc(J.main.name)}</b> ${J.main.phones.map(callLink).join(' ')}</div>` : ''}
       ${j.where ? `<a class="where" data-map="${esc(j.where)}" href="${esc(mapsLink(j.where))}" target="_blank" rel="noopener">📍 ${esc(j.where)}</a>` : ''}
       ${fold('nb:' + j.id, 'All job details', `<div class="lines">${(j.lines || []).map(l => '<div>' + withCalls(l) + '</div>').join('')}</div>`)}
