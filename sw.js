@@ -1,5 +1,5 @@
 // AGM Crew App - keeps the page on the phone so it opens with no signal.
-const CACHE = 'agm-crew-v2';
+const CACHE = 'agm-crew-v3';
 const SHELL = ['./', 'index.html', 'app.js', 'manifest.json', 'icon-180.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -21,7 +21,7 @@ self.addEventListener('fetch', e => {
   // Newest copy when there is signal (gives up after 3 s); the saved copy when there is none.
   e.respondWith(caches.open(CACHE).then(async c => {
     const hit = await c.match(req, { ignoreSearch: true });
-    const fresh = fetch(req).then(r => {
+    const fresh = fetch(req, { cache: 'no-cache' }).then(r => {   // always ask GitHub for the newest copy (it caches 10 min otherwise)
       if (r && r.ok) c.put(req.mode === 'navigate' ? 'index.html' : req, r.clone());
       return r;
     });

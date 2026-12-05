@@ -3,7 +3,7 @@
 // finished the next time the app is opened. An item leaves the phone only after Google confirms it.
 'use strict';
 
-const VERSION = '1.1';
+const VERSION = '1.1.1';
 const P = new URLSearchParams(location.search);
 let KEY = P.get('k') || '', DEPLOY = P.get('a') || '';
 try {
@@ -519,7 +519,7 @@ function card(ev, isToday, isPast) {
   const future = !isToday && !isPast;
   return `<div class="card${c ? ' closed' : needs ? ' needs' : ''}" id="c-${esc(ev.id)}">
     <div class="top"><span class="stop">${ev.stop}</span><div><div class="when">${esc(t12(ev.start))}${ev.end ? ' – ' + esc(t12(ev.end)) : ''}</div><h2>${esc(ev.title)}</h2></div></div>
-    ${ev.where ? `<a class="where" href="${esc(mapsLink(ev.where))}" target="_blank" rel="noopener">📍 ${esc(ev.where)}</a>` : ''}
+    ${ev.where ? `<a class="where" data-map="${esc(ev.where)}" href="${esc(mapsLink(ev.where))}" target="_blank" rel="noopener">📍 ${esc(ev.where)}</a>` : ''}
     ${ev.lines && ev.lines.length ? `<div class="lines">${ev.lines.map(l => '<div>' + withCalls(l) + '</div>').join('')}</div>` : ''}
     ${chips.length ? `<div class="chips">${chips.join('')}</div>` : ''}
     <div class="btns">
@@ -547,7 +547,7 @@ function renderMain() {
     if (!v.events.length) h += '<div class="msg">Nothing on the calendar this day.</div>';
     v.events.forEach(e => {
       h += e.job ? card(e, isToday, isPast)
-        : `<div class="row"><b>${esc(t12(e.start))}${e.end ? ' – ' + esc(t12(e.end)) : ''}</b> ${esc(e.title)}${e.where ? ' · <a href="' + esc(mapsLink(e.where)) + '" target="_blank" rel="noopener">' + esc(e.where) + '</a>' : ''}</div>`;
+        : `<div class="row"><b>${esc(t12(e.start))}${e.end ? ' – ' + esc(t12(e.end)) : ''}</b> ${esc(e.title)}${e.where ? ' · <a data-map="' + esc(e.where) + '" href="' + esc(mapsLink(e.where)) + '" target="_blank" rel="noopener">' + esc(e.where) + '</a>' : ''}</div>`;
     });
   }
   const sentToday = S.log.filter(l => ymd(new Date(l.t)) === t);
@@ -669,6 +669,20 @@ async function onTap(a, v, evId, el) {
   }
 }
 document.addEventListener('click', e => {
+  // iPhone: open the Google Maps app itself (a web link from a home-screen app stays in the browser);
+  // if the app is not installed, Google Maps opens in the browser after a moment.
+  const map = e.target.closest('a[data-map]');
+  if (map && /iPhone|iPad|iPod/.test(navigator.userAgent)) {
+    e.preventDefault();
+    const q = map.dataset.map;
+    let left = false;
+    const gone = () => { left = true; };
+    document.addEventListener('visibilitychange', gone, { once: true });
+    window.addEventListener('pagehide', gone, { once: true });
+    location.href = 'comgooglemaps://?q=' + encodeURIComponent(q);
+    setTimeout(() => { if (!left && document.visibilityState === 'visible') window.open(mapsLink(q), '_blank'); }, 1500);
+    return;
+  }
   if (e.target.id === 'sheet') { closeSheet(); return; }   // tapped outside the pane
   const el = e.target.closest('[data-a]');
   if (!el || el.disabled) return;
