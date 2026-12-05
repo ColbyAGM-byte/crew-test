@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="AGM Test">
+<meta name="theme-color" content="#1f5fa8">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>AGM Crew - phone test</title>
+<style>
+  :root { --blue:#1f5fa8; --ink:#1d2430; --soft:#5b6472; --line:#dfe3ea; --bg:#f4f6f9; --ok:#1e7b46; --warn:#a86400; --bad:#b3261e; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; color:var(--ink); background:var(--bg); font-size:16px; }
+  header { background:var(--blue); color:#fff; padding:calc(env(safe-area-inset-top) + 10px) 14px 10px; position:sticky; top:0; z-index:5; }
+  header h1 { margin:0; font-size:18px; }
+  header .sub { font-size:13px; opacity:.9; margin-top:2px; }
+  #bar { padding:10px 14px; font-weight:600; font-size:15px; position:sticky; top:62px; z-index:4; }
+  #bar.ok { background:#e3f4ea; color:var(--ok); }
+  #bar.wait { background:#fff1d6; color:var(--warn); }
+  #bar.bad { background:#fde3e1; color:var(--bad); }
+  main { padding:10px 12px 40px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:12px; margin:0 0 12px; }
+  .card h2 { font-size:16px; margin:0 0 4px; }
+  .when { color:var(--soft); font-size:14px; }
+  .info { font-size:14px; color:var(--soft); margin:6px 0 0; white-space:pre-line; }
+  a.where { display:block; margin-top:4px; color:var(--blue); font-size:14px; }
+  .btns { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+  button, label.btn { font:inherit; font-size:15px; font-weight:600; border:0; border-radius:10px; padding:11px 14px; background:var(--blue); color:#fff; cursor:pointer; }
+  button.alt, label.btn.alt { background:#e8eef7; color:var(--blue); }
+  input[type=file] { display:none; }
+  .done { color:var(--ok); font-size:14px; margin-top:8px; }
+  #log { font-size:13px; color:var(--soft); }
+  #log div { padding:4px 0; border-bottom:1px solid var(--line); }
+  .small { font-size:13px; color:var(--soft); }
+  dialog { border:0; border-radius:14px; width:min(92vw,420px); padding:16px; }
+  dialog h3 { margin:0 0 10px; }
+  dialog .btns button { flex:1; }
+  textarea { width:100%; font:inherit; font-size:15px; border:1px solid var(--line); border-radius:8px; padding:8px; min-height:70px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>AGM Crew - phone test</h1>
+  <div class="sub" id="sub">Loading...</div>
+</header>
+<div id="bar" class="ok">Starting...</div>
+<main>
+  <div id="jobs"></div>
+  <div class="card">
+    <h2>What was sent</h2>
+    <div id="log"><div>Nothing yet.</div></div>
+  </div>
+  <p class="small" id="ver"></p>
+</main>
+
+<dialog id="closeDlg">
+  <h3 id="closeTitle">Close-out</h3>
+  <div class="btns">
+    <button data-r="Done">Done</button>
+    <button data-r="Partly" class="alt">Partly</button>
+    <button data-r="Not done" class="alt">Not done</button>
+  </div>
+  <p class="small">Note (optional)</p>
+  <textarea id="closeNote"></textarea>
+  <div class="btns"><button class="alt" id="closeCancel">Cancel</button></div>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>
