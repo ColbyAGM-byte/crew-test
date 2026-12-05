@@ -3,7 +3,7 @@
 // Google confirms it.
 'use strict';
 
-const VERSION = 'test 1';
+const VERSION = 'test 2';
 const P = new URLSearchParams(location.search);
 const KEY = P.get('k') || '';
 const DEPLOY = P.get('a') || '';
@@ -131,6 +131,29 @@ async function shrink(file) {
   }
 }
 
+function readBuf(blob) {
+  if (blob.arrayBuffer) return blob.arrayBuffer();
+  return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsArrayBuffer(blob); });
+}
+
+// Photos saved by test 1 were kept as Blobs; turn them into bytes, or drop ones the phone can no longer read.
+async function upgradeOld() {
+  for (const it of await qAll()) {
+    if (it.type !== 'photo' || it.buf || !it.blob) continue;
+    try {
+      it.buf = await readBuf(it.blob);
+      it.size = it.buf.byteLength;
+      delete it.blob;
+      it.url = ''; it.started = false; it.linkN = (it.linkN || 0) + 1; it.tries = 0; it.next = 0;
+      await qPut(it);
+    } catch (e) {
+      await qDel(it.id);
+      dropped++;
+    }
+  }
+}
+let dropped = 0;
+
 async function addPhotos(job, files) {
   const list = Array.from(files || []);
   if (!list.length) return;
@@ -141,8 +164,9 @@ async function addPhotos(job, files) {
   for (let n = 0; n < list.length; n++) {
     flash(job, 'Preparing photo ' + (n + 1) + ' of ' + list.length + '...');
     const blob = await shrink(list[n]);
+    const buf = await readBuf(blob);
     await qPut({ id: uid(), type: 'photo', job: job.id, jobTitle: job.title, name: base + String(n + 1).padStart(2, '0') + '.jpg',
-      blob, size: blob.size, tapped: picked, tries: 0, next: 0, url: '', fileId: '' });
+      buf, size: buf.byteLength, tapped: picked, tries: 0, next: 0, url: '', fileId: '' });
     refreshBar();
   }
   flash(job, list.length + ' photo' + (list.length > 1 ? 's' : '') + ' saved on the phone');
@@ -173,10 +197,10 @@ async function pump() {
   }
 }
 
-function backoff(it, err) {
+function backoff(it, err, step) {
   it.tries = (it.tries || 0) + 1;
   it.next = Date.now() + [2, 5, 10, 20, 30][Math.min(it.tries - 1, 4)] * 1000;
-  lastErr = String(err && err.message || err || '');
+  lastErr = (step ? step + ': ' : '') + String(err && err.message || err || '');
 }
 
 async function sendOps() {
@@ -187,7 +211,7 @@ async function sendOps() {
     for (const id of j.saved) { const it = ops.find(o => o.id === id); await qDel(id); if (it) logSent(it); }
     lastErr = '';
   } catch (e) {
-    for (const it of ops) { backoff(it, e); await qPut(it); }
+    for (const it of ops) { backoff(it, e, 'saving'); await qPut(it); }
   }
 }
 
@@ -199,12 +223,12 @@ async function getLinks() {
     for (const l of j.links) {
       const it = need.find(p => p.id === l.id);
       if (!it) continue;
-      if (l.url) { it.url = l.url; it.next = 0; } else backoff(it, l.error);
+      if (l.url) { it.url = l.url; it.next = 0; } else backoff(it, l.error, 'photo link');
       await qPut(it);
     }
     again = true;
   } catch (e) {
-    for (const it of need) { backoff(it, e); await qPut(it); }
+    for (const it of need) { backoff(it, e, 'photo link'); await qPut(it); }
   }
 }
 
@@ -217,12 +241,12 @@ async function putOne(it) {
     const range = s.headers.get('Range');
     if (s.status === 308 && range) {
       const from = Number(range.split('-')[1]) + 1;
-      const r = await fetch(it.url, { method: 'PUT', headers: { 'Content-Range': 'bytes ' + from + '-' + (it.size - 1) + '/' + it.size }, body: it.blob.slice(from) });
+      const r = await fetch(it.url, { method: 'PUT', headers: { 'Content-Range': 'bytes ' + from + '-' + (it.size - 1) + '/' + it.size }, body: new Uint8Array(it.buf.slice(from)) });
       if (r.ok) return (await r.json()).id;
       throw new Error('photo ' + r.status);
     }
   }
-  const r = await fetch(it.url, { method: 'PUT', headers: { 'Content-Type': 'image/jpeg' }, body: it.blob });
+  const r = await fetch(it.url, { method: 'PUT', headers: { 'Content-Type': 'image/jpeg' }, body: new Uint8Array(it.buf) });
   if (r.ok) return (await r.json()).id;
   if (r.status === 404 || r.status === 410) { it.url = ''; it.started = false; it.linkN = (it.linkN || 0) + 1; }
   throw new Error('photo ' + r.status);
@@ -240,7 +264,7 @@ async function sendPhotos() {
         it.fileId = await putOne(it);
         it.next = 0;
       } catch (e) {
-        backoff(it, e);
+        backoff(it, e, 'photo upload');
       }
       await qPut(it);
       refreshBar();
@@ -256,7 +280,7 @@ async function reportPhotos() {
     const j = await api('done', { photos: up.map(p => ({ id: p.id, job: p.job, jobTitle: p.jobTitle, name: p.name, fileId: p.fileId, kb: Math.round(p.size / 1024), tapped: p.tapped })) });
     for (const id of j.saved) { const it = up.find(p => p.id === id); await qDel(id); if (it) logSent(it); }
   } catch (e) {
-    lastErr = String(e && e.message || e);
+    lastErr = 'photo report: ' + String(e && e.message || e);
   }
 }
 
@@ -326,6 +350,8 @@ window.addEventListener('pageshow', () => pump());
   DAY = (await kvGet('day')) || DAY;
   renderJobs();
   showLog();
+  await upgradeOld();
+  if (dropped) $('#log').insertAdjacentHTML('afterbegin', '<div>' + dropped + ' photos from the first test could not be read on this phone - please pick them again.</div>');
   refreshBar();
   pump();
   loadDay();
