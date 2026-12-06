@@ -136,6 +136,8 @@
   .lb { display:block; font-weight:700; font-size:14px; margin:12px 0 6px; }
   .pick { display:flex; flex-wrap:wrap; gap:8px; }
   .pick button { background:var(--blue2); color:var(--blue); padding:10px 12px; }
+  .pick.paper { margin-bottom:10px; padding-bottom:10px; border-bottom:1px solid #ddd; }
+  .pick.paper button { background:#fff4d6; color:#6b4e00; font-weight:600; flex:1; }
   .pick button[aria-pressed=true] { background:var(--blue); color:#fff; }
   .pick.big button { flex:1; padding:14px 8px; }
   .pick.big button[data-v="Done"][aria-pressed=true] { background:var(--ok); }
@@ -171,7 +173,7 @@
 <main id="main"></main>
 <div id="sheet" hidden></div>
 <div id="toast" hidden></div>
-<script src="job.js?v=1.7.1"></script>
-<script src="app.js?v=1.7.1"></script>
+<script src="job.js?v=1.8"></script>
+<script src="app.js?v=1.8"></script>
 </body>
 </html>

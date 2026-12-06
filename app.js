@@ -3,7 +3,8 @@
 // finished the next time the app is opened. An item leaves the phone only after Google confirms it.
 'use strict';
 
-const VERSION = '1.7.1';
+const VERSION = '1.8';
+const PAPER = ['Road copy', 'Measure sheet'];   // paperwork buttons above the rooms (CA16)
 const P = new URLSearchParams(location.search);
 let KEY = P.get('k') || '', DEPLOY = P.get('a') || '';
 try {
@@ -573,7 +574,8 @@ function jobBody(ev) {
   const nPhotos = Math.max(S.pc[ev.id] || 0, (ev.photos || 0) + ((ev.pend || {}).photos ? 0 : 0));
   const photosBtn = ev.hasFolder && nPhotos > 0 ? `<button class="jp${J && /INSTALL/.test(J.type) ? ' prime' : ''}" data-a="gallery" data-ev="${esc(ev.id)}">📷 Job photos (${nPhotos})</button>` : '';
   if (!J || (!J.type && !J.main)) {   // not in the usual shape: show it as written
-    return (lines.length ? `<div class="lines">${lines.map(l => '<div>' + withCalls(l) + '</div>').join('')}</div>` : '') + photosBtn;
+    const shown = typeof crewLines === 'function' ? crewLines(lines) : lines;
+    return (shown.length ? `<div class="lines">${shown.map(l => '<div>' + withCalls(l) + '</div>').join('')}</div>` : '') + photosBtn;
   }
   let h = '<div class="job">';
   if (J.type) h += `<span class="jtype ${TYPE_CLASS[J.type] || ''}">${esc(J.type)}</span>`;
@@ -589,7 +591,7 @@ function jobBody(ev) {
   h += photosBtn;
   if (J.main) {
     const m = J.main;
-    h += `<div class="contact"><div class="clabel">Contact</div><div class="cname">${esc(m.name)}${m.org ? ` <span class="corg">${esc(m.org)}</span>` : ''}${m.label && !m.phones.length ? ` <span class="corg">(${esc(m.label)})</span>` : ''}</div>`;
+    h += `<div class="contact"><div class="clabel">Contact</div><div class="cname">${esc(m.name)}${m.org ? ` <span class="corg">${esc(m.org)}</span>` : ''}${m.label && !m.phones.length ? ` <span class="corg">(${esc(m.label)})</span>` : ''}${m.tagged && m.note && m.phones.length ? ` <span class="corg">(${esc(m.note)})</span>` : ''}</div>`;
     if (m.phones.length) h += `<div class="cphones">${m.phones.map(callLink).join('<span class="sep">·</span>')}</div>`;
     else if (m.note) h += `<div class="meta">${esc(m.note)}</div>`;
     if (J.others.length) {
@@ -608,7 +610,8 @@ function jobBody(ev) {
     h += '</div>';
   }
   if (realMats.length) h += fold(ev.id + ':mats', 'Materials and orders (' + realMats.length + ')', realMats.map(x => `<div class="detail">${esc(x)}</div>`).join(''));
-  h += fold(ev.id + ':all', 'All job details', `<div class="lines">${lines.map(l => '<div>' + withCalls(l) + '</div>').join('')}</div>`);
+  const shown = typeof crewLines === 'function' ? crewLines(lines) : lines;   // OFFICE: lines never shown (CA2)
+  h += fold(ev.id + ':all', 'All job details', `<div class="lines">${shown.map(l => '<div>' + withCalls(l) + '</div>').join('')}</div>`);
   return h + '</div>';
 }
 function unitBadge(ev) {
@@ -854,8 +857,12 @@ function renderSheet() {
   } else if (s.type === 'gallery') {
     h = galleryHtml(s);
   } else if (s.type === 'room') {
-    const rooms = S.meta.rooms.concat((S.myRooms || []).filter(r => !S.meta.rooms.includes(r)));
+    // Paperwork first (CA16): a photo of the road copy or measure sheet is named "[ticket] - Road copy - [date] - 01"
+    // and the evening wrap-up reads and files it like a scan.
+    const isPaper = r => PAPER.some(p => p.toLowerCase() === String(r).toLowerCase());
+    const rooms = S.meta.rooms.concat((S.myRooms || []).filter(r => !S.meta.rooms.includes(r))).filter(r => !isPaper(r));
     h = `<h3>Which room?</h3><div class="sub">${esc(s.title)}${s.later ? '<br>For the photos that have no room.' : ''}</div>
+      <div class="pick paper">${PAPER.map(r => `<button data-a="room" data-v="${esc(r)}">📄 ${esc(r)}</button>`).join('')}</div>
       <div class="pick">${rooms.map(r => `<button data-a="room" data-v="${esc(r)}">${esc(r)}</button>`).join('')}</div>
       <div class="typed"><input type="text" id="roomTxt" placeholder="Other room" maxlength="30" autocomplete="off"><button data-a="roomtyped">Use</button></div>
       ${s.later ? '' : '<div class="prog" id="prog"></div>'}

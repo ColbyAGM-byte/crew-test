@@ -12,6 +12,9 @@ const MAT_RE = /^(materials?\b|trulite|basco|fhc|cgp|obe|sea\b|strybuc|crl|c\.r\
 const CONTACT_START_RE = /^(homeowner|site|contacts?|owner|tenant|manager|super(intendent)?|builder|on site)\s*:/i;
 const INVOICE_RE = /invoic|billing|accounts? payable|\bA\/?P\b|\bPO and\b|purchase order|statements?\b|\bstore \d|\baccount \d|remit/i;
 const CALL_AHEAD_RE = /\bcall(ed)?[- ]?ahead\b|\bcall (them |her |him |us |the customer )?(before|first)\b|\bheads?[- ]up\b|\b(\d+|an?|one|two|three)\s*[- ]?(min(ute)?s?|hours?|hrs?)\s*(notice|ahead|before|heads|call|prior|warning)\b/i;
+// v4.1 labeled Block 1 lines (CA1, Colby 12/5). Written in capitals by the runs, so matched case-sensitively:
+// an older event's "Site: his nephew MJ" stays a contact, while "SITE: Camelot By The Sea, Unit 714" is a site line.
+const LABEL_RE = /^(SITE|CONTACT|ALSO|ACCESS|CALL AHEAD|MATERIALS|OFFICE):\s*/;
 
 function phonesIn(text) {
   const out = [];
@@ -22,6 +25,12 @@ function phonesIn(text) {
     return m;
   });
   return out;
+}
+
+/** "(homeowner)" / "(site contact)" in a labeled CONTACT: or ALSO: line -> the role word(s). */
+function roleOf(text) {
+  const m = /\(([^)]{2,40})\)/.exec(String(text || ''));
+  return m && !/\d{3}/.test(m[1]) ? m[1].trim() : '';
 }
 
 /** One contact line -> [{name, org, phones, note, office, invoice, main}] */
@@ -65,6 +74,27 @@ function parseJob(lines, extra) {
   for (let i = 1; i < lines.length; i++) {
     const L = lines[i].trim();
     if (!L) continue;
+    const lab = LABEL_RE.exec(L);
+    if (lab) {
+      const body = L.slice(lab[0].length).trim();
+      switch (lab[1]) {
+        case 'OFFICE': job.hidden.push(L); break;                       // office-only (CA2) - never shown to the crew
+        case 'SITE': job.details.push(body); break;
+        case 'ACCESS': job.access.push(body); break;
+        case 'CALL AHEAD': job.callAhead.push(body); break;
+        case 'MATERIALS': job.materials.push('Materials: ' + body); break;
+        case 'CONTACT': {                                                // the one person the crew calls
+          const segs = phonesIn(body).length
+            ? contactSegments(body).map(c => Object.assign(c, { note: c.note || roleOf(c.raw) }))
+            : [{ name: body.replace(/\s*\([^)]*\)/g, '').trim() || 'Contact', org: '', phones: [], note: roleOf(body), office: false, invoice: false, main: true, label: '', raw: body }];
+          if (segs.length) { segs[0].main = true; segs[0].tagged = true; }
+          contacts = contacts.concat(segs); seenContact = true; break;
+        }
+        case 'ALSO':                                                     // other people the crew may need, phones only
+          contacts = contacts.concat(contactSegments(body).map(c => Object.assign(c, { label: roleOf(c.raw) || c.label }))); seenContact = true; break;
+      }
+      continue;
+    }
     if (HIDE_RE.test(L)) { job.hidden.push(L); continue; }
     if (ACCESS_RE.test(L)) { job.access.push(L.replace(/^access\s*:\s*/i, '')); continue; }
     if (EST_RE.test(L)) { job.est = L.replace(/\s*\(ticket line[^)]*\)/i, '').replace(/\.$/, ''); continue; }
@@ -77,11 +107,11 @@ function parseJob(lines, extra) {
   job.callAhead = job.callAhead.filter(c => !/^\D*\b30\s*min/i.test(c) || /\b(hour|hr|45|60|90)\b/i.test(c));
 
   // invoicing contacts go, unless that would leave no one to call (Colby 12/5)
-  const keep = contacts.filter(c => !c.invoice);
+  const keep = contacts.filter(c => !c.invoice || c.tagged);   // a CONTACT: line is the one to call, whoever it is
   const pool = keep.some(c => c.phones.length) ? keep : contacts;
   // a piece with no number stays only if it names who is on site or the homeowner ("Site: his nephew MJ")
-  const people = pool.filter(c => c.phones.length || (c.label && c.name && c.name !== c.label));
-  job.main = people.find(c => c.main && c.phones.length) || people.find(c => c.phones.length && !c.office && c.label !== 'homeowner')
+  const people = pool.filter(c => c.tagged || c.phones.length || (c.label && c.name && c.name !== c.label));
+  job.main = people.find(c => c.tagged) || people.find(c => c.main && c.phones.length) || people.find(c => c.phones.length && !c.office && c.label !== 'homeowner')
           || people.find(c => c.phones.length) || people[0] || null;
   if (job.main && !job.main.org && !job.main.label) job.main.org = (contacts.find(c => c.org && !c.label) || {}).org || '';
   const mainDigits = new Set(job.main ? job.main.phones.map(p => p.digits) : []);
@@ -117,4 +147,9 @@ function unitOf(where, lines, title) {
   return best;
 }
 
-if (typeof module !== 'undefined') module.exports = { parseJob, phonesIn, unitOf };
+/** Block 1 lines the crew may see in "All job details": everything but the office-only lines (CA2). */
+function crewLines(lines) {
+  return (lines || []).filter(l => !/^OFFICE:/.test(String(l).trim()));
+}
+
+if (typeof module !== 'undefined') module.exports = { parseJob, phonesIn, unitOf, crewLines };
