@@ -3,7 +3,7 @@
 // finished the next time the app is opened. An item leaves the phone only after Google confirms it.
 'use strict';
 
-const VERSION = '1.8';
+const VERSION = '1.9';
 const PAPER = ['Road copy', 'Measure sheet'];   // paperwork buttons above the rooms (CA16)
 const P = new URLSearchParams(location.search);
 let KEY = P.get('k') || '', DEPLOY = P.get('a') || '';
@@ -653,8 +653,10 @@ function card(ev, isToday, isPast) {
     ${S.as ? (future ? '' : roLine(ev)) : `<div class="btns">
       ${future ? '' : timeBtn(ev, 'in', isToday) + timeBtn(ev, 'out', isToday)}
       ${future ? '' : `<button class="${c ? 'set' : ''}" data-a="close" data-ev="${esc(ev.id)}">${c ? 'Close-out ✓<br><small>Change</small>' : 'Close-out'}</button>`}
-      <label class="btn alt">Add photos<input type="file" accept="image/*" multiple data-ev="${esc(ev.id)}"></label>
-      <button class="alt ${future ? '' : 'wide'}" data-a="note" data-ev="${esc(ev.id)}">Note for the office</button>
+      ${future ? '' : `<button class="alt" data-a="note" data-ev="${esc(ev.id)}">Note for the office</button>`}
+      <label class="btn alt cam">📷 Take photo<input type="file" accept="image/*" capture="environment" data-ev="${esc(ev.id)}"></label>
+      <label class="btn alt">🖼️ Add photos<input type="file" accept="image/*" multiple data-ev="${esc(ev.id)}"></label>
+      ${future ? `<button class="alt wide" data-a="note" data-ev="${esc(ev.id)}">Note for the office</button>` : ''}
     </div>`}
     ${noRoom && !S.as ? `<button class="link" data-a="roomlater" data-ev="${esc(ev.id)}">${plural(noRoom, 'photo')} ${noRoom === 1 ? 'has' : 'have'} no room - add one</button>` : ''}
   </div>`;
@@ -995,6 +997,20 @@ document.addEventListener('change', e => {
   inp.value = '';
   if (ev && files.length) addPhotos(ev, files).catch(err => toast('Problem with photos: ' + (err.message || err)));
 });
+
+// Swipe left / right on a full-size photo = Next / Prev (Colby 12/7); the buttons stay.
+let swipe0 = null;
+document.addEventListener('touchstart', e => {
+  swipe0 = (e.touches.length === 1 && e.target.closest && e.target.closest('.gv')) ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() } : null;
+}, { passive: true });
+document.addEventListener('touchend', e => {
+  const s0 = swipe0; swipe0 = null;
+  if (!s0 || !e.changedTouches || !e.changedTouches.length) return;
+  const dx = e.changedTouches[0].clientX - s0.x, dy = e.changedTouches[0].clientY - s0.y;
+  if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy) * 1.5 || Date.now() - s0.t > 800) return;
+  const b = document.querySelector(`#sheet [data-a="${dx < 0 ? 'gnext' : 'gprev'}"]`);
+  if (b && !b.disabled) b.click();
+}, { passive: true });
 
 // Pick up where it left off whenever the app comes back.
 document.addEventListener('visibilitychange', () => {
