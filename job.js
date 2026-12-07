@@ -60,7 +60,7 @@ function contactSegments(line) {
 
 /** lines: Block 1 lines; extra: {callAhead:[lines]} from Google's side */
 function parseJob(lines, extra) {
-  const job = { type: '', scope: '', details: [], est: '', materials: [], access: [], callAhead: [], main: null, others: [], hidden: [], raw: lines || [] };
+  const job = { type: '', scope: '', details: [], est: '', materials: [], access: [], callAhead: [], main: null, others: [], hidden: [], crewNotes: [], raw: lines || [] };
   if (!lines || !lines.length) return job;
   const m = TYPE_RE.exec(lines[0]);
   if (m) {
@@ -74,6 +74,9 @@ function parseJob(lines, extra) {
   for (let i = 1; i < lines.length; i++) {
     const L = lines[i].trim();
     if (!L) continue;
+    // CREW NOTE 12/7/26 (RH): ... - the crew's own notes, carried with the ticket (v2.0)
+    const cn = /^CREW NOTE\b\s*/.exec(L);
+    if (cn) { job.crewNotes.push(L.slice(cn[0].length)); continue; }
     const lab = LABEL_RE.exec(L);
     if (lab) {
       const body = L.slice(lab[0].length).trim();

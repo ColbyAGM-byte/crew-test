@@ -1,10 +1,11 @@
-// AGM Crew App v1.0 (12/5/2026) - the phone page.
+// AGM Crew App v2.0 (12/7/2026) - the phone page. v1.0 12/5/2026.
 // Every tap is saved on the phone first and sent in the background. Anything not sent yet is
 // finished the next time the app is opened. An item leaves the phone only after Google confirms it.
 'use strict';
 
-const VERSION = '1.9';
-const PAPER = ['Road copy', 'Measure sheet'];   // paperwork buttons above the rooms (CA16)
+const VERSION = '2.0';
+const DOCS = ['Measure sheet', 'Road copy', 'Other'];   // what a scan is (v2.0 - replaces the paperwork photo buttons)
+const UNDO_MS = window.__agmUndo || 5000;   // Undo window: a tap waits this long on the phone before it is sent (Colby 12/7)
 const P = new URLSearchParams(location.search);
 let KEY = P.get('k') || '', DEPLOY = P.get('a') || '';
 try {
@@ -35,9 +36,11 @@ const withCalls = text => esc(text).replace(/(\+?1[\s.-]?)?\(?\b(\d{3})\)?[\s.-]
   (m, c, a, b, d) => '<a class="tel" href="tel:+1' + a + b + d + '">' + m + '</a>');
 const mapsLink = where => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(where);   // Google Maps for everyone (Colby 12/5)
 
-function toast(msg) {
-  const t = $('#toast'); t.textContent = msg; t.hidden = false;
-  clearTimeout(toast.h); toast.h = setTimeout(() => { t.hidden = true; }, 3500);
+function toast(msg, undoId) {
+  const t = $('#toast');
+  t.innerHTML = esc(msg) + (undoId ? ` <button class="undo" data-a="undo" data-v="${esc(undoId)}">Undo</button>` : '');
+  t.hidden = false;
+  clearTimeout(toast.h); toast.h = setTimeout(() => { t.hidden = true; }, undoId ? Math.max(UNDO_MS - 300, 1500) : 3500);
 }
 
 /* ---------- phone storage (IndexedDB): q = items waiting, b = photo bytes, kv = day copies, log ---------- */
@@ -80,7 +83,8 @@ const S = {
   day: today(), data: null, at: 0, loading: false, err: '', blocked: false,
   meta: { user: '', owner: false, minDay: '', maxDay: '', rooms: [], reasons: [], needs: [], crews: [] },
   as: '', vw: null,   // the owner looking at a man's app (read only) - Colby 12/5
-  q: [], sheet: null, lastErr: '', lastConfirm: 0, log: [], batches: {}, pc: {}
+  q: [], sheet: null, lastErr: '', lastConfirm: 0, log: [], batches: {}, pc: {},
+  open: null, listY: 0, here: null, hereAt: 0, hereNo: {}, urls: new Map()
 };
 async function refreshQ() { S.q = await qAll(); }
 /** Where a day is kept on the phone: his own days as before; the owner's crew tabs apart. */
@@ -131,6 +135,7 @@ async function loadDay(day, prefetch) {
       if (!prefetch && j.day !== day && S.day === day) S.day = j.day;   // Google kept the day inside his range
       if (j.day === S.day) { S.data = j; S.at = Date.now(); S.err = ''; }
       refreshCounts(j, as);
+      if (!as && !prefetch) setTimeout(() => checkHere(), 500);
     }
     if (asked < S.lastConfirm && !prefetch && !as) setTimeout(() => loadDay(S.day, true).then(() => showCached()), 300);
   } catch (e) {
@@ -175,8 +180,9 @@ function applyItem(data, it, pending) {
   if (!ev) return;
   ev.pend = ev.pend || {};
   if (it.type === 'photo') {
-    if (pending) { ev.pend.photos = (ev.pend.photos || 0) + 1; if (!it.room && !it.hold) ev.pend.noRoom = (ev.pend.noRoom || 0) + 1; }
-    else { ev.photos = (ev.photos || 0) + 1; if (!it.room) ev.noRoom = (ev.noRoom || 0) + 1; }
+    if (pending && it.tray) { ev.pend.tray = (ev.pend.tray || 0) + 1; return; }   // in the tray: not sent until Send (Colby 12/7)
+    if (pending) { ev.pend.photos = (ev.pend.photos || 0) + 1; if (!it.room && !it.hold && !it.pdf) ev.pend.noRoom = (ev.pend.noRoom || 0) + 1; }
+    else { ev.photos = (ev.photos || 0) + 1; if (!it.room && !it.pdf) ev.noRoom = (ev.noRoom || 0) + 1; }
     return;
   }
   if (it.kind === 'time') {
@@ -184,9 +190,14 @@ function applyItem(data, it, pending) {
     ev[it.which === 'out' ? 'toutE' : 'tinE'] = !!it.changed;
     if (pending) ev.pend[it.which] = true;
   } else if (it.kind === 'closeout') {
-    ev.close = { result: it.result, why: it.why, needs: it.needs, hours: it.hours, men: it.men, note: it.note };
-    if (it.fillOut && !ev.tout) { ev.tout = it.fillOut; if (pending) ev.pend.out = true; }
+    ev.close = { result: it.result, kind: it.closeKind || '', why: it.why, needs: it.needs, hours: it.hours, men: it.men, note: it.note,
+      reason: it.reason ? it.reason + (it.detail ? ' - ' + it.detail : '') : '', next: it.nextStep || '', asked: it.asked || '' };
+    if (it.fillOut && !ev.tout && it.result !== 'Canceled') { ev.tout = it.fillOut; if (pending) ev.pend.out = true; }
     if (pending) ev.pend.close = true;
+    if (it.crewNote) { ev.jnotes = ev.jnotes || []; if (!ev.jnotes.some(n => n.id === it.id + ':job')) ev.jnotes.push({ text: it.crewNote, by: '', id: it.id + ':job', pend: pending }); }
+  } else if (it.kind === 'note' && it.ntype === 'Job') {   // a job note: stays with the job, not emailed (Colby 12/7)
+    ev.jnotes = ev.jnotes || [];
+    if (!ev.jnotes.some(n => n.id === it.id)) ev.jnotes.push({ text: it.note, by: '', id: it.id, pend: pending });
   } else if (it.kind === 'note') {
     ev.notes = (ev.notes || 0) + 1;
     if (pending) ev.pend.notes = (ev.pend.notes || 0) + 1;
@@ -209,13 +220,23 @@ function view() {
 
 /* ---------- saving a tap ---------- */
 function base(ev) { return { day: S.day, eventId: ev.id, ticket: ev.ticket || '', job: ev.title || '' }; }
-async function addItem(ev, fields, msg) {
-  const it = Object.assign({ id: uid(), type: 'op', tapped: new Date().toISOString(), tries: 0, next: 0 }, base(ev), fields);
+async function addItem(ev, fields, msg, noUndo) {
+  const it = Object.assign({ id: uid(), type: 'op', tapped: new Date().toISOString(), tries: 0, next: noUndo ? 0 : Date.now() + UNDO_MS }, base(ev), fields);
   await qPut(it);
   await refreshQ();
   render();
-  if (msg) toast(msg + ' - saved on the phone');
+  if (msg) { if (noUndo) toast(msg + ' - saved on the phone'); else toast(msg + ' - saved', it.id); }
   pump();
+  return it;
+}
+/** Undo (Colby 12/7): the tap waits UNDO_MS on the phone before it is sent, so Undo just takes it back. */
+async function undo(id) {
+  const all = await qAll();
+  const it = all.find(i => i.id === id);
+  if (!it) { toast('Already sent - use Change to fix it'); return; }
+  await qDel(id);
+  await refreshQ(); render();
+  toast('Undone');
 }
 const evById = id => { const v = view(); return v && v.events.find(e => e.id === id); };
 
@@ -294,18 +315,22 @@ function insertSeg(seg, newBuf) {
   const out = new Uint8Array(2 + seg.length + nb.length - rest); out.set([0xFF, 0xD8]); out.set(seg, 2); out.set(nb.subarray(rest), 2 + seg.length); return out.buffer;
 }
 
+/* Photos go into a tray first (Colby 12/7): pick a room for each one, remove any, add more, then Send.
+   Nothing uploads until Send. A tray left unsent stays on the phone and shows on the job. */
 async function addPhotos(ev, files) {
   const list = Array.from(files || []);
   if (!list.length) return;
-  const batch = uid(), ids = list.map(() => uid()), b = base(ev), tapped = new Date().toISOString();
-  S.batches[batch] = { room: null, ready: 0, total: list.length, ids, bad: 0 };
-  openSheet({ type: 'room', evId: ev.id, title: ev.title, batch, later: false });
-  setTimeout(() => releaseBatch(batch, ''), 180000);   // no answer in 3 minutes -> send with no room
+  const b = base(ev), tapped = new Date().toISOString();
+  let s = S.sheet && S.sheet.type === 'tray' && S.sheet.evId === ev.id ? S.sheet : null;
+  if (!s) { s = { type: 'tray', evId: ev.id, title: ev.title, day: S.day, sel: new Set(), ready: 0, total: 0 }; openSheet(s); }
+  s.total += list.length;
+  renderSheet();
+  let bad = 0;
   for (let n = 0; n < list.length; n++) {
     const f = list[n];
-    let out, taken = '';
     try {
       const orig = await readBuf(f);
+      let out, taken;
       try {
         const small = await shrink(f);
         const d = detailsSeg(orig, exifRead(orig), f);
@@ -314,35 +339,53 @@ async function addPhotos(ev, files) {
         out = orig;   // could not shrink it here: send the photo as it is
         taken = exifRead(orig).taken || exifTime(f.lastModified ? new Date(f.lastModified) : new Date());
       }
-      const room = S.batches[batch].room;
-      const it = Object.assign({ id: ids[n], type: 'photo', batch, room: room || '', hold: room == null, taken,
+      const it = Object.assign({ id: uid(), type: 'photo', room: '', hold: true, tray: true, taken,
         size: out.byteLength, kb: Math.round(out.byteLength / 1024), tapped, tries: 0, next: 0, url: '', fileId: '', linkN: 0, started: false }, b);
       await photoPut(it, out);
-    } catch (e) {
-      S.batches[batch].bad++;
-    }
-    S.batches[batch].ready = n + 1;
-    progress(batch);
-    await refreshQ(); render();
-    if (S.batches[batch].room != null) pump();
+      s.sel.add(it.id);
+    } catch (e) { bad++; }
+    s.ready++;
+    await refreshQ();
+    if (S.sheet === s) renderSheet(); else render();
   }
-  if (S.batches[batch].bad) toast(plural(S.batches[batch].bad, 'photo') + ' could not be read - please pick ' + (S.batches[batch].bad === 1 ? 'it' : 'them') + ' again');
-  else toast(plural(list.length - S.batches[batch].bad, 'photo') + ' saved on the phone');
-  pump();
+  if (bad) toast(plural(bad, 'photo') + ' could not be read - please pick ' + (bad === 1 ? 'it' : 'them') + ' again');
 }
-function progress(batch) {
-  const B = S.batches[batch], el = $('#prog');
-  if (!el || !S.sheet || S.sheet.batch !== batch) return;
-  el.textContent = B.ready < B.total ? 'Getting photos ready: ' + B.ready + ' of ' + B.total + '…' : plural(B.total, 'photo') + ' ready.';
+const trayItems = (evId, day) => S.q.filter(i => i.type === 'photo' && i.tray && i.eventId === evId && i.day === (day || S.day));
+async function trayUrl(id) {
+  if (S.urls.has(id)) return S.urls.get(id);
+  const buf = await bGet(id);
+  if (!buf || typeof Blob === 'undefined' || !URL.createObjectURL) return '';
+  const u = URL.createObjectURL(new Blob([buf], { type: 'image/jpeg' }));
+  S.urls.set(id, u);
+  return u;
 }
-/** Room picked (or Skip = ''): applies to the batch's photos that have no upload link yet. */
-async function releaseBatch(batch, room) {
-  const B = S.batches[batch];
-  if (!B || B.room != null) return;
-  B.room = room;
+function dropUrl(id) { const u = S.urls.get(id); if (u) { try { URL.revokeObjectURL(u); } catch (e) { /* fine */ } S.urls.delete(id); } }
+function trayHtml(s) {
+  const items = trayItems(s.evId, s.day);
+  [...s.sel].forEach(id => { if (!items.some(i => i.id === id)) s.sel.delete(id); });
+  const rooms = S.meta.rooms.concat((S.myRooms || []).filter(r => !S.meta.rooms.includes(r)));
+  let h = `<h3>Photos - ${plural(items.length, 'photo')}</h3><div class="sub">${esc(s.title)}</div>`;
+  if (s.ready < s.total) h += `<div class="prog">Getting photos ready: ${s.ready} of ${s.total}…</div>`;
+  h += `<div class="meta">Tap photos to pick them, then tap a room. Nothing is sent until you tap Send.</div>`;
+  h += `<div class="seg"><button data-a="tsel" data-v="all">Pick all</button><button data-a="tsel" data-v="none">Pick none</button></div>`;
+  h += '<div class="tray">' + items.map(i => `<div class="ti${s.sel.has(i.id) ? ' on' : ''}"><button class="tpick" data-a="tpick" data-v="${esc(i.id)}"><img data-u="${esc(i.id)}" alt="" src="${esc(S.urls.get(i.id) || '')}"><span class="troom">${esc(i.room || 'No room')}</span>${s.sel.has(i.id) ? '<span class="tchk">✓</span>' : ''}</button><button class="tdel" data-a="tdel" data-v="${esc(i.id)}" aria-label="Remove">✕</button></div>`).join('') + '</div>';
+  const nSel = items.filter(i => s.sel.has(i.id)).length;
+  h += `<label class="lb">${nSel ? 'Room for the ' + (nSel === items.length ? 'photos' : plural(nSel, 'picked photo')) : 'Tap photos above to pick them, then a room'}</label>`;
+  h += `<div class="pick">${rooms.map(r => `<button data-a="troom" data-v="${esc(r)}"${nSel ? '' : ' disabled'}>${esc(r)}</button>`).join('')}<button data-a="troom" data-v=""${nSel ? '' : ' disabled'}>No room</button></div>`;
+  h += `<div class="typed"><input type="text" id="roomTxt" placeholder="Other room" maxlength="30" autocomplete="off"><button data-a="troomtyped"${nSel ? '' : ' disabled'}>Use</button></div>`;
+  h += `<div class="btns two"><label class="btn alt">📷 Take more<input type="file" accept="image/*" capture="environment" data-ev="${esc(s.evId)}"></label><label class="btn alt">🖼️ Add more<input type="file" accept="image/*" multiple data-ev="${esc(s.evId)}"></label></div>`;
+  h += `<div class="actions"><button class="alt" data-a="cancel">Later</button><button data-a="tsend"${items.length && s.ready >= s.total ? '' : ' disabled'}>Send ${items.length ? plural(items.length, 'photo') : ''}</button></div>`;
+  setTimeout(() => items.forEach(i => { if (!S.urls.has(i.id)) trayUrl(i.id).then(u => { const im = document.querySelector('#sheet img[data-u="' + i.id + '"]'); if (im && u) im.src = u; }); }), 0);
+  return h;
+}
+async function traySend(s) {
   await refreshQ();
-  for (const it of S.q.filter(i => i.type === 'photo' && i.batch === batch && !i.url && !i.fileId)) { it.room = room; it.hold = false; await qPut(it); }
-  await refreshQ(); render(); pump();
+  const items = trayItems(s.evId, s.day);
+  if (S.sheet === s) closeSheet();
+  for (const it of items) { it.tray = false; it.hold = false; await qPut(it); dropUrl(it.id); }
+  await refreshQ(); render();
+  toast(plural(items.length, 'photo') + ' sending - safe to leave the app');
+  pump();
 }
 /** Adding a room later: photos still on the phone get it directly; photos already sent are renamed by Google. */
 async function roomLater(evId, room) {
@@ -355,6 +398,260 @@ async function roomLater(evId, room) {
   if (ev && ((S.data && (S.data.events.find(e => e.id === evId) || {}).noRoom) || sentAlready)) await addItem(ev, { kind: 'room', room, photoIds: [] });
   await refreshQ(); render(); pump();
 }
+
+/* ---------- Scan (Colby 12/7): the camera, then crop, straighten and clean like a scanner -> one PDF ---------- */
+/** Width and height from a JPEG's frame header (null if not found). */
+function jpegSize(buf) {
+  const v = new DataView(buf);
+  if (v.byteLength < 4 || v.getUint16(0) !== 0xFFD8) return null;
+  let o = 2;
+  while (o < v.byteLength - 9) {
+    const m = v.getUint16(o);
+    if ((m & 0xFF00) !== 0xFF00) break;
+    if (m >= 0xFFC0 && m <= 0xFFCF && m !== 0xFFC4 && m !== 0xFFC8 && m !== 0xFFCC) return { h: v.getUint16(o + 5), w: v.getUint16(o + 7) };
+    o += 2 + v.getUint16(o + 2);
+  }
+  return null;
+}
+/** A PDF with one JPEG per page, each fitted to a letter page. pages: [{buf: ArrayBuffer (JPEG), w, h}] */
+function pdfFromJpegs(pages) {
+  const enc = t => { const b = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) b[i] = t.charCodeAt(i) & 255; return b; };   // PDF text is plain ASCII
+  const parts = [], offs = [];
+  let len = 0;
+  const push = b => { parts.push(b); len += b.length; };
+  push(enc('%PDF-1.4\n%âãÏÓ\n'));
+  const n = pages.length, objs = 2 + n * 3;
+  const obj = (k, body) => { offs[k] = len; push(enc(k + ' 0 obj\n')); body.forEach(push); push(enc('\nendobj\n')); };
+  obj(1, [enc('<< /Type /Catalog /Pages 2 0 R >>')]);
+  obj(2, [enc('<< /Type /Pages /Count ' + n + ' /Kids [' + pages.map((p, i) => (3 + i * 3) + ' 0 R').join(' ') + '] >>')]);
+  pages.forEach((p, i) => {
+    const pg = 3 + i * 3, ct = pg + 1, im = pg + 2;
+    const W = 612, H = 792, m = 18;
+    const sc = Math.min((W - 2 * m) / p.w, (H - 2 * m) / p.h);
+    const dw = (p.w * sc).toFixed(2), dh = (p.h * sc).toFixed(2), x = ((W - p.w * sc) / 2).toFixed(2), y = ((H - p.h * sc) / 2).toFixed(2);
+    obj(pg, [enc('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + W + ' ' + H + '] /Resources << /XObject << /Im' + i + ' ' + im + ' 0 R >> >> /Contents ' + ct + ' 0 R >>')]);
+    const cs = 'q ' + dw + ' 0 0 ' + dh + ' ' + x + ' ' + y + ' cm /Im' + i + ' Do Q';
+    obj(ct, [enc('<< /Length ' + cs.length + ' >>\nstream\n' + cs + '\nendstream')]);
+    const bytes = new Uint8Array(p.buf);
+    obj(im, [enc('<< /Type /XObject /Subtype /Image /Width ' + p.w + ' /Height ' + p.h + ' /ColorSpace /' + (p.gray ? 'DeviceGray' : 'DeviceRGB') + ' /BitsPerComponent 8 /Filter /DCTDecode /Length ' + bytes.length + ' >>\nstream\n'), bytes, enc('\nendstream')]);
+  });
+  const xref = len;
+  let x = 'xref\n0 ' + (objs + 1) + '\n0000000000 65535 f \n';
+  for (let k = 1; k <= objs; k++) x += String(offs[k]).padStart(10, '0') + ' 00000 n \n';
+  push(enc(x + 'trailer\n<< /Size ' + (objs + 1) + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n'));
+  const out = new Uint8Array(len);
+  let o = 0;
+  parts.forEach(b => { out.set(b, o); o += b.length; });
+  return out.buffer;
+}
+function loadImg(url) {
+  return new Promise((res, rej) => {
+    const img = new Image();
+    const t = setTimeout(() => rej(new Error('slow')), IMG_WAIT);
+    img.onload = () => { clearTimeout(t); res(img); };
+    img.onerror = () => { clearTimeout(t); rej(new Error('unreadable')); };
+    img.src = url;
+  });
+}
+const canDraw = () => { try { const c = document.createElement('canvas'); return !!(c.getContext && c.getContext('2d')); } catch (e) { return false; } };
+/** Where the sheet of paper is: the largest bright area (paper is lighter than what it lies on). Corners as 0-1. */
+function findPaper(img) {
+  const inset = [[0.05, 0.05], [0.95, 0.05], [0.95, 0.95], [0.05, 0.95]];
+  try {
+    const S0 = 200, sc = S0 / Math.max(img.naturalWidth, img.naturalHeight);
+    const w = Math.max(8, Math.round(img.naturalWidth * sc)), h = Math.max(8, Math.round(img.naturalHeight * sc));
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d'); g.drawImage(img, 0, 0, w, h);
+    const d = g.getImageData(0, 0, w, h).data;
+    const gray = new Float32Array(w * h), hist = new Array(256).fill(0);
+    for (let i = 0; i < w * h; i++) { const v = (d[i * 4] * 0.299 + d[i * 4 + 1] * 0.587 + d[i * 4 + 2] * 0.114) | 0; gray[i] = v; hist[v]++; }
+    let sum = 0, sumB = 0, wB = 0, best = 0, th = 128;   // Otsu
+    for (let i = 0; i < 256; i++) sum += i * hist[i];
+    for (let i = 0; i < 256; i++) {
+      wB += hist[i]; if (!wB) continue;
+      const wF = w * h - wB; if (!wF) break;
+      sumB += i * hist[i];
+      const mB = sumB / wB, mF = (sum - sumB) / wF, between = wB * wF * (mB - mF) * (mB - mF);
+      if (between > best) { best = between; th = i; }
+    }
+    const lab = new Int32Array(w * h).fill(-1);
+    let bestN = 0, bestId = -1, id = 0;
+    const qx = new Int32Array(w * h);
+    for (let i = 0; i < w * h; i++) {
+      if (lab[i] >= 0 || gray[i] <= th) continue;
+      let head = 0, tail = 0, n = 0; qx[tail++] = i; lab[i] = id;
+      while (head < tail) {
+        const k = qx[head++]; n++;
+        const x = k % w, y = (k / w) | 0;
+        const nb = [x > 0 ? k - 1 : -1, x < w - 1 ? k + 1 : -1, y > 0 ? k - w : -1, y < h - 1 ? k + w : -1];
+        for (const j of nb) if (j >= 0 && lab[j] < 0 && gray[j] > th) { lab[j] = id; qx[tail++] = j; }
+      }
+      if (n > bestN) { bestN = n; bestId = id; }
+      id++;
+    }
+    if (bestN < w * h * 0.15 || bestN > w * h * 0.97) return inset;
+    let tl = [0, 0, 1e9], tr = [0, 0, -1e9], br = [0, 0, -1e9], bl = [0, 0, 1e9];
+    for (let i = 0; i < w * h; i++) {
+      if (lab[i] !== bestId) continue;
+      const x = i % w, y = (i / w) | 0;
+      if (x + y < tl[2]) tl = [x, y, x + y];
+      if (x + y > br[2]) br = [x, y, x + y];
+      if (x - y > tr[2]) tr = [x, y, x - y];
+      if (x - y < bl[2]) bl = [x, y, x - y];
+    }
+    return [tl, tr, br, bl].map(p => [Math.min(1, Math.max(0, p[0] / (w - 1))), Math.min(1, Math.max(0, p[1] / (h - 1)))]);
+  } catch (e) { return inset; }
+}
+/** 3x3 homography that maps the unit square's corners (0,0)(1,0)(1,1)(0,1) to the four points. */
+function squareTo(q) {
+  const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = q;
+  const dx1 = x1 - x2, dx2 = x3 - x2, dy1 = y1 - y2, dy2 = y3 - y2, sx = x0 - x1 + x2 - x3, sy = y0 - y1 + y2 - y3;
+  let g = 0, hh = 0;
+  if (sx || sy) { const den = dx1 * dy2 - dx2 * dy1; g = (sx * dy2 - dx2 * sy) / den; hh = (dx1 * sy - sx * dy1) / den; }
+  return [x1 - x0 + g * x1, x3 - x0 + hh * x3, x0, y1 - y0 + g * y1, y3 - y0 + hh * y3, y0, g, hh];
+}
+/** Straighten the page inside the corners and clean it up (white paper, dark ink). Returns {buf (JPEG), w, h, gray}. */
+async function scanPage(img, corners) {
+  const MAXS = 2200, ss = Math.min(1, MAXS / Math.max(img.naturalWidth, img.naturalHeight));
+  const sw = Math.round(img.naturalWidth * ss), sh = Math.round(img.naturalHeight * ss);
+  const src = document.createElement('canvas'); src.width = sw; src.height = sh;
+  const sg = src.getContext('2d'); sg.drawImage(img, 0, 0, sw, sh);
+  const sd = sg.getImageData(0, 0, sw, sh).data;
+  const q = corners.map(p => [p[0] * (sw - 1), p[1] * (sh - 1)]);
+  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  let W = (dist(q[0], q[1]) + dist(q[3], q[2])) / 2, H = (dist(q[0], q[3]) + dist(q[1], q[2])) / 2;
+  const k = Math.min(1, 1700 / Math.max(W, H)); W = Math.max(50, Math.round(W * k)); H = Math.max(50, Math.round(H * k));
+  const M = squareTo(q);
+  const gray = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) {
+    const v = y / (H - 1);
+    for (let x = 0; x < W; x++) {
+      const u = x / (W - 1), den = M[6] * u + M[7] * v + 1;
+      const px = (M[0] * u + M[1] * v + M[2]) / den, py = (M[3] * u + M[4] * v + M[5]) / den;
+      const ix = Math.min(sw - 1, Math.max(0, Math.round(px))), iy = Math.min(sh - 1, Math.max(0, Math.round(py)));
+      const o = (iy * sw + ix) * 4;
+      gray[y * W + x] = sd[o] * 0.299 + sd[o + 1] * 0.587 + sd[o + 2] * 0.114;
+    }
+  }
+  // paper brightness around each point (a coarse, blurred copy) - dividing by it removes shadows and uneven light
+  const bs = 24, bw = Math.ceil(W / bs), bh = Math.ceil(H / bs), bg = new Float32Array(bw * bh);
+  for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++) {
+    let mx = 0; const vals = [];
+    for (let y = by * bs; y < Math.min(H, by * bs + bs); y += 3) for (let x = bx * bs; x < Math.min(W, bx * bs + bs); x += 3) vals.push(gray[y * W + x]);
+    vals.sort((a, b) => a - b); mx = vals[Math.floor(vals.length * 0.9)] || 255;
+    bg[by * bw + bx] = Math.max(60, mx);
+  }
+  const out = document.createElement('canvas'); out.width = W; out.height = H;
+  const og = out.getContext('2d'), od = og.createImageData(W, H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const fx = Math.min(bw - 1.001, Math.max(0, x / bs - 0.5)), fy = Math.min(bh - 1.001, Math.max(0, y / bs - 0.5));
+    const x0 = Math.floor(fx), y0 = Math.floor(fy), ax = fx - x0, ay = fy - y0;
+    const x1 = Math.min(bw - 1, x0 + 1), y1 = Math.min(bh - 1, y0 + 1);
+    const b = bg[y0 * bw + x0] * (1 - ax) * (1 - ay) + bg[y0 * bw + x1] * ax * (1 - ay) + bg[y1 * bw + x0] * (1 - ax) * ay + bg[y1 * bw + x1] * ax * ay;
+    let v = gray[y * W + x] / b * 255;
+    v = (v - 70) * 255 / (235 - 70);
+    v = v < 0 ? 0 : v > 255 ? 255 : v;
+    const o = (y * W + x) * 4; od.data[o] = od.data[o + 1] = od.data[o + 2] = v; od.data[o + 3] = 255;
+  }
+  og.putImageData(od, 0, 0);
+  const blob = await new Promise(r => out.toBlob(r, 'image/jpeg', 0.72));
+  if (!blob) throw new Error('could not save the page');
+  return { buf: await readBuf(blob), w: W, h: H, gray: false };
+}
+async function openScan(ev) {
+  const J = (() => { try { return parseJob(ev.lines || [], {}); } catch (e) { return null; } })();
+  const measure = ev.kind === 'Measure' || (J && /MEASURE|ASSESS|ESTIMATE/.test(J.type || ''));
+  openSheet({ type: 'scan', evId: ev.id, title: ev.title, day: S.day, pages: [], step: 'list', doc: measure ? 'Measure sheet' : 'Road copy', other: '', measure, busy: false });
+}
+/** A picture for the scan: find the paper, then let the man move the corners. */
+async function scanShot(s, file) {
+  s.busy = true; renderSheet();
+  let url = '';
+  try { url = URL.createObjectURL(file); } catch (e) { url = ''; }
+  let img = null;
+  try { img = url && canDraw() ? await loadImg(url) : null; } catch (e) { img = null; }
+  s.cur = { file, url, img, corners: img ? findPaper(img) : null };
+  s.step = img ? 'crop' : 'list';
+  s.busy = false;
+  if (!img) await scanUse(s);   // this phone cannot straighten it here: keep the picture as it is (fallback)
+  else renderSheet();
+}
+async function scanUse(s) {
+  const c = s.cur; if (!c) return;
+  s.busy = true; renderSheet();
+  let page = null;
+  try { if (c.img) page = await scanPage(c.img, c.corners); } catch (e) { page = null; }
+  if (!page) {   // plain photo of the page (the fallback)
+    try {
+      const orig = await readBuf(c.file);
+      let buf = orig;
+      try { buf = await shrink(c.file); } catch (e) { buf = orig; }
+      const sz = jpegSize(buf) || { w: 1200, h: 1600 };
+      page = { buf, w: sz.w, h: sz.h, gray: false, plain: true };
+    } catch (e) { toast('Could not read that picture - try again'); }
+  }
+  try { URL.revokeObjectURL(c.url); } catch (e) { /* fine */ }
+  if (page) { page.id = uid(); s.pages.push(page); }
+  s.cur = null; s.step = 'list'; s.busy = false;
+  renderSheet();
+}
+function scanHtml(s) {
+  let h = `<h3>📄 Scan</h3><div class="sub">${esc(s.title)}</div>`;
+  if (s.busy) return h + '<div class="msg">Working on the page…</div>';
+  if (s.step === 'crop' && s.cur) {
+    const pts = s.cur.corners;
+    h += '<div class="meta">Drag the 4 dots to the corners of the paper.</div>';
+    h += `<div class="crop" id="crop"><img src="${esc(s.cur.url)}" alt=""><svg viewBox="0 0 100 100" preserveAspectRatio="none"><polygon id="cpoly" points="${pts.map(p => p[0] * 100 + ',' + p[1] * 100).join(' ')}"/></svg>${pts.map((p, i) => `<span class="hdl" data-i="${i}" style="left:${p[0] * 100}%;top:${p[1] * 100}%"></span>`).join('')}</div>`;
+    return h + `<div class="actions"><button class="alt" data-a="scanredo">Retake</button><button data-a="scanuse">Use this page</button></div>`;
+  }
+  if (!s.pages.length) h += '<div class="meta">Lay the paper on a darker surface and take the picture from straight above.</div>';
+  else h += `<div class="tray">${s.pages.map((p, i) => `<div class="ti on"><span class="tpick"><img data-pg="${esc(p.id)}" alt=""><span class="troom">Page ${i + 1}${p.plain ? ' (photo)' : ''}</span></span><button class="tdel" data-a="scandel" data-v="${esc(p.id)}" aria-label="Remove">✕</button></div>`).join('')}</div>`;
+  h += `<div class="btns two"><label class="btn${s.pages.length ? ' alt' : ''}">📷 ${s.pages.length ? 'Add a page' : 'Take the picture'}<input type="file" accept="image/*" capture="environment" data-scan="${esc(s.evId)}"></label><label class="btn alt">🖼️ From photos<input type="file" accept="image/*" data-scan="${esc(s.evId)}"></label></div>`;
+  if (s.pages.length) {
+    h += `<label class="lb">What is it?</label><div class="pick">${DOCS.map(d => `<button data-a="scandoc" data-v="${esc(d)}" aria-pressed="${s.doc === d}">${esc(d)}</button>`).join('')}</div>`;
+    if (s.doc === 'Other') h += `<input type="text" id="docTxt" placeholder="What is it? e.g. HOA approval" maxlength="30" value="${esc(s.other)}" autocomplete="off">`;
+  }
+  h += `<div class="actions"><button class="alt" data-a="cancel">Cancel</button><button data-a="scansend"${s.pages.length ? '' : ' disabled'}>Send ${s.pages.length ? plural(s.pages.length, 'page') : ''}</button></div>`;
+  setTimeout(() => s.pages.forEach(p => {
+    const im = document.querySelector('#sheet img[data-pg="' + p.id + '"]');
+    if (im && !im.src && typeof Blob !== 'undefined' && URL.createObjectURL) { p.url = p.url || URL.createObjectURL(new Blob([p.buf], { type: 'image/jpeg' })); im.src = p.url; }
+  }), 0);
+  return h;
+}
+async function scanSend(s) {
+  const doc = s.doc === 'Other' ? String(s.other || '').trim().replace(/[\/\\:*?"<>|]/g, ' ').replace(/\s+/g, ' ').slice(0, 30) : s.doc;
+  if (!doc) { toast('Type what it is first'); return; }
+  const ev = evById(s.evId);
+  if (!ev) { closeSheet(); return; }
+  const pdf = pdfFromJpegs(s.pages);
+  const it = Object.assign({ id: uid(), type: 'photo', pdf: true, mime: 'application/pdf', room: doc, hold: false, tray: false, taken: exifTime(new Date()),
+    size: pdf.byteLength, kb: Math.round(pdf.byteLength / 1024), tapped: new Date().toISOString(), tries: 0, next: 0, url: '', fileId: '', linkN: 0, started: false }, base(ev));
+  if (S.sheet === s) closeSheet();
+  await photoPut(it, pdf);
+  s.pages.forEach(p => { if (p.url) try { URL.revokeObjectURL(p.url); } catch (e) { /* fine */ } });
+  await refreshQ(); render();
+  toast(doc + ' scan (' + plural(s.pages.length, 'page') + ') sending - safe to leave the app');
+  pump();
+}
+// dragging a corner of the crop
+let drag = null;
+document.addEventListener('pointerdown', e => {
+  const hd = e.target.closest && e.target.closest('.hdl');
+  if (!hd || !S.sheet || S.sheet.type !== 'scan' || !S.sheet.cur) return;
+  e.preventDefault();
+  drag = { i: Number(hd.dataset.i), el: hd };
+  try { hd.setPointerCapture(e.pointerId); } catch (err) { /* fine */ }
+});
+document.addEventListener('pointermove', e => {
+  if (!drag || !S.sheet || !S.sheet.cur) return;
+  const box = $('#crop'); if (!box) return;
+  const r = box.getBoundingClientRect();
+  const x = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
+  S.sheet.cur.corners[drag.i] = [x, y];
+  drag.el.style.left = x * 100 + '%'; drag.el.style.top = y * 100 + '%';
+  const poly = $('#cpoly'); if (poly) poly.setAttribute('points', S.sheet.cur.corners.map(p => p[0] * 100 + ',' + p[1] * 100).join(' '));
+});
+document.addEventListener('pointerup', () => { drag = null; });
 
 /* ---------- sending: one runner, retries forever, picks up after a restart ---------- */
 let running = false, again = false, wake = null;
@@ -395,10 +692,10 @@ function backoff(it, err, step) {
 async function logSent(it) {
   const waited = Math.max(0, Math.round((Date.now() - Date.parse(it.tapped)) / 1000));
   let what;
-  if (it.type === 'photo') what = 'Photo ' + (it.name || '');
+  if (it.type === 'photo') what = (it.pdf ? 'Scan ' : 'Photo ') + (it.name || '');
   else if (it.kind === 'time') what = 'Time ' + it.which + ' ' + t12(it.time);
-  else if (it.kind === 'closeout') what = 'Close-out: ' + it.result;
-  else if (it.kind === 'note') what = 'Note to the office';
+  else if (it.kind === 'closeout') what = 'Close-out: ' + closeLabel(it.result, it.closeKind);
+  else if (it.kind === 'note') what = it.ntype === 'Job' ? 'Job note' : 'Note to the office';
   else what = 'Room ' + it.room + ' on photos';
   S.log.unshift({ t: Date.now(), d: what + ' - ' + String(it.job || '').slice(0, 40) + ' (' + waited + ' s)' });
   S.log = S.log.slice(0, 200);
@@ -432,7 +729,7 @@ async function getLinks() {
     try {
       const j = await api('links', {
         day: g[0].day, eventId: g[0].eventId, ticket: g[0].ticket, job: g[0].job, origin: location.origin,
-        photos: g.map(p => ({ id: p.id, size: p.size, room: p.room, taken: p.taken, kb: p.kb, fresh: !!p.fresh, tapped: p.tapped }))
+        photos: g.map(p => ({ id: p.id, size: p.size, room: p.room, taken: p.taken, kb: p.kb, fresh: !!p.fresh, tapped: p.tapped, pdf: !!p.pdf }))
       });
       for (const l of j.links || []) {
         const it = g.find(p => p.id === l.id);
@@ -466,7 +763,7 @@ async function putOne(it) {
       throw new Error('Drive said ' + r.status);
     }
   }
-  const r = await fetch(it.url, { method: 'PUT', headers: { 'Content-Type': 'image/jpeg' }, body: new Uint8Array(buf) });
+  const r = await fetch(it.url, { method: 'PUT', headers: { 'Content-Type': it.mime || 'image/jpeg' }, body: new Uint8Array(buf) });
   if (r.ok) return (await r.json()).id;
   if (r.status === 404 || r.status === 410) expired(it);
   throw new Error('Drive said ' + r.status);
@@ -542,7 +839,8 @@ function renderBar() {
   }
   if (!KEY || !DEPLOY) { bar.className = 'bad'; bar.textContent = 'This link is missing its key. Open the link Colby sent you.'; return; }
   if (S.blocked) { bar.className = 'bad'; bar.textContent = 'This link is turned off. Nothing is lost - ask Colby for a new link.'; return; }
-  const left = S.q;
+  const left = S.q.filter(i => !i.tray), tray = S.q.length - left.length;
+  if (!left.length && tray) { bar.className = 'wait'; bar.textContent = plural(tray, 'photo') + ' not sent yet - open the job and tap Send.'; return; }
   if (!left.length) { bar.className = 'ok'; bar.textContent = 'All sent ✓'; return; }
   const ph = left.filter(i => i.type === 'photo'), held = ph.filter(i => i.hold).length, ops = left.length - ph.length;
   const parts = [];
@@ -551,7 +849,7 @@ function renderBar() {
   const off = navigator.onLine === false;
   bar.className = off ? 'bad' : 'wait';
   bar.textContent = (off ? 'No signal - waiting: ' : 'Sending ') + parts.join(' + ') + '. Safe to leave the app.' +
-    (held === ph.length && !ops ? ' (Pick a room or Skip to send.)' : '') +
+    (held === ph.length && !ops ? ' (Waiting for Send.)' : '') + (tray ? ' ' + plural(tray, 'photo') + ' not sent yet (tap Send on the job).' : '') +
     (!off && S.lastErr && left.some(i => i.tries > 1) ? ' (' + S.lastErr + ')' : '');
 }
 function timeBtn(ev, which, canTap) {
@@ -624,7 +922,9 @@ function roLine(ev) {
   const c = ev.close;
   let h = `<div class="ro"><span><b>In</b> ${ev.tin ? esc(t12(ev.tin)) : '—'}</span><span><b>Out</b> ${ev.tout ? esc(t12(ev.tout)) : '—'}</span>`;
   if (c) {
-    const bits = [];
+    const bits = [closeLabel(c.result, c.kind)];
+    if (c.reason) bits.push(c.reason);
+    if (c.next) bits.push('next: ' + c.next + (c.asked ? ' (' + c.asked + ')' : ''));
     if (c.why && c.why.length) bits.push(c.why.join(', '));
     if (c.needs && c.needs.length) bits.push('needs ' + c.needs.join(', '));
     if (c.hours != null || c.men != null) bits.push([c.hours != null ? c.hours + ' h' : '', c.men != null ? c.men + ' men' : ''].filter(String).join(', '));
@@ -633,44 +933,117 @@ function roLine(ev) {
   }
   return h + '</div>';
 }
+/** What a close-out says on the screen (v2.0: by job type - Colby 12/7). */
+function closeLabel(result, kind) {
+  if (result === 'Canceled') return 'Canceled / rescheduled';
+  if (result === 'Done') return kind === 'Install on measure' ? 'Install complete' : kind === 'Measure' ? 'Measure complete' : kind === 'Job' ? 'Job complete' : 'Done';
+  if (result === 'Partly') return 'Partly done';
+  return result || '';
+}
+const chipClass = c => (c.result === 'Done' ? 'g' : c.result === 'Partly' ? 'y' : c.result === 'Canceled' ? 'gr' : 'r');
+/** The town from an address: the part just before the state / ZIP ("..., Myrtle Beach, SC 29577" -> Myrtle Beach). */
+const townOf = where => {
+  const p = String(where || '').split(',').map(x => x.trim()).filter(String);
+  const ST = /\b(SC|NC|South Carolina|North Carolina)\b|\b\d{5}\b/i;
+  const i = p.findIndex((x, k) => k > 0 && ST.test(x));
+  if (i < 0) return p.length > 1 ? p[p.length - 1] : '';
+  const own = p[i].replace(/\s*\b(SC|NC|South Carolina|North Carolina)\b.*$/i, '').replace(/\s*\b\d{5}.*$/, '').trim();
+  return own || p[i - 1];
+};
+const isMeasureEv = ev => { if (ev.kind === 'Measure') return true; try { return /MEASURE|ASSESS|ESTIMATE/.test(parseJob(ev.lines || [], {}).type || ''); } catch (e) { return false; } };
+/** The day's list: one row per job, in schedule order (Colby 12/7). Tap a row to open the job. */
+function jobRow(ev) {
+  const c = ev.close, p = ev.pend || {};
+  const marks = [];
+  if (ev.tin) marks.push(`<span class="mk g">In ${esc(t12(ev.tin))}</span>`);
+  if (ev.tout) marks.push(`<span class="mk g">Out ${esc(t12(ev.tout))}</span>`);
+  if (c) marks.push(`<span class="mk ${chipClass(c)}">${esc(closeLabel(c.result, c.kind))}${p.close ? ' …' : ''}</span>`);
+  else if (ev.tout) marks.push('<span class="mk y">Needs a close-out</span>');
+  const nph = (ev.photos || 0) + (p.photos || 0);
+  if (nph) marks.push(`<span class="mk">📷 ${nph}</span>`);
+  if (p.tray) marks.push(`<span class="mk y">${plural(p.tray, 'photo')} not sent yet</span>`);
+  const nj = (ev.jnotes || []).length + crewNotesOf(ev).length;
+  if (nj) marks.push(`<span class="mk">📝 ${nj}</span>`);
+  const town = townOf(ev.where);
+  let un = null;
+  try { un = typeof unitOf === 'function' ? unitOf(ev.where, ev.lines, ev.title) : null; } catch (e) { un = null; }
+  return `<button class="jrow${c ? ' closed' : ev.tout ? ' needs' : ''}" data-a="open" data-ev="${esc(ev.id)}" id="r-${esc(ev.id)}">
+    <span class="stop">${ev.stop}</span>
+    <span class="jr"><span class="jrt">${esc(t12(ev.start))}${ev.end ? ' – ' + esc(t12(ev.end)) : ''}${town ? ' · ' + esc(town) : ''}</span>
+    <span class="jrn">${esc(ev.title)}</span>${un ? `<span class="jru">${esc(un.label)}${un.place ? ' · ' + esc(un.place) : ''}</span>` : ''}
+    ${marks.length ? `<span class="mks">${marks.join('')}</span>` : ''}</span><span class="chev">›</span></button>`;
+}
+function crewNotesOf(ev) { try { return parseJob(ev.lines || [], {}).crewNotes || []; } catch (e) { return []; } }
+/** Crew notes: the CREW NOTE lines on the event (copied there by the evening run) and today's notes from the app. */
+function crewNotesBox(ev) {
+  const fromEvent = crewNotesOf(ev);
+  const today2 = (ev.jnotes || []).filter(n => !fromEvent.some(l => l.indexOf(n.text) >= 0));
+  if (!fromEvent.length && !today2.length) return '';
+  const rows = today2.slice().reverse().map(n => `<div class="cn"><b>${n.by ? esc(n.by.split(' ')[0]) : 'You'}, today${n.pend ? ' …' : ''}:</b> ${withCalls(n.text)}</div>`)
+    .concat(fromEvent.slice().reverse().map(l => `<div class="cn">${withCalls(l)}</div>`));
+  return `<div class="crewnotes"><div class="alabel">📝 Crew notes</div>${rows.join('')}</div>`;
+}
 function card(ev, isToday, isPast) {
   const c = ev.close, p = ev.pend || {};
   const needs = ev.tout && !c;
   const chips = [];
-  if (c) chips.push(`<span class="chip ${c.result === 'Done' ? 'g' : c.result === 'Partly' ? 'y' : 'r'}">${esc(c.result === 'Partly' ? 'Partly done' : c.result)}${p.close ? ' …' : ''}</span>`);
+  if (c) chips.push(`<span class="chip ${chipClass(c)}">${esc(closeLabel(c.result, c.kind))}${p.close ? ' …' : ''}</span>`);
   if (needs) chips.push('<span class="chip y">Needs a close-out</span>');
   const nph = (ev.photos || 0) + (p.photos || 0);
   if (nph) chips.push(`<span class="chip">${plural(nph, 'photo')}${p.photos ? ' (' + p.photos + ' sending)' : ''}</span>`);
-  if (ev.notes) chips.push(`<span class="chip">${plural(ev.notes, 'note')}${p.notes ? ' …' : ''}</span>`);
+  if (ev.notes) chips.push(`<span class="chip">${plural(ev.notes, 'office note')}${p.notes ? ' …' : ''}</span>`);
   if (!ev.hasFolder) chips.push('<span class="chip">No photo folder</span>');
   const noRoom = (ev.noRoom || 0) + (p.noRoom || 0);
   const future = !isToday && !isPast;
+  const fileBtns = `<label class="btn alt cam">📷 Take photo<input type="file" accept="image/*" capture="environment" data-ev="${esc(ev.id)}"></label>
+      <label class="btn alt">🖼️ Add photos<input type="file" accept="image/*" multiple data-ev="${esc(ev.id)}"></label>
+      <button class="alt" data-a="scan" data-ev="${esc(ev.id)}">📄 Scan</button>`;
   return `<div class="card${c ? ' closed' : needs ? ' needs' : ''}" id="c-${esc(ev.id)}">
     <div class="top"><span class="stop">${ev.stop}</span><div><div class="when">${esc(t12(ev.start))}${ev.end ? ' – ' + esc(t12(ev.end)) : ''}</div><h2>${esc(ev.title)}</h2>${unitBadge(ev)}</div></div>
     ${ev.where ? `<a class="where" data-map="${esc(ev.where)}" href="${esc(mapsLink(ev.where))}" target="_blank" rel="noopener">📍 ${esc(ev.where)}</a>` : ''}
-    ${jobBody(ev)}
+    ${crewNotesBox(ev)}
+    ${p.tray && !S.as ? `<button class="traynote" data-a="tray" data-ev="${esc(ev.id)}">📤 ${plural(p.tray, 'photo')} not sent yet - tap to finish and Send</button>` : ''}
     ${chips.length ? `<div class="chips">${chips.join('')}</div>` : ''}
     ${S.as ? (future ? '' : roLine(ev)) : `<div class="btns">
       ${future ? '' : timeBtn(ev, 'in', isToday) + timeBtn(ev, 'out', isToday)}
-      ${future ? '' : `<button class="${c ? 'set' : ''}" data-a="close" data-ev="${esc(ev.id)}">${c ? 'Close-out ✓<br><small>Change</small>' : 'Close-out'}</button>`}
-      ${future ? '' : `<button class="alt" data-a="note" data-ev="${esc(ev.id)}">Note for the office</button>`}
-      <label class="btn alt cam">📷 Take photo<input type="file" accept="image/*" capture="environment" data-ev="${esc(ev.id)}"></label>
-      <label class="btn alt">🖼️ Add photos<input type="file" accept="image/*" multiple data-ev="${esc(ev.id)}"></label>
-      ${future ? `<button class="alt wide" data-a="note" data-ev="${esc(ev.id)}">Note for the office</button>` : ''}
+      ${future ? '' : `<button class="wide${c ? ' set' : ''}" data-a="close" data-ev="${esc(ev.id)}">${c ? 'Close-out ✓ ' + esc(closeLabel(c.result, c.kind)) + '<br><small>Change</small>' : 'Close-out'}</button>`}
+      ${fileBtns}
+      <button class="alt" data-a="jnote" data-ev="${esc(ev.id)}">📝 Job note</button>
+      <button class="alt wide" data-a="note" data-ev="${esc(ev.id)}">✉️ Note for the office</button>
     </div>`}
     ${noRoom && !S.as ? `<button class="link" data-a="roomlater" data-ev="${esc(ev.id)}">${plural(noRoom, 'photo')} ${noRoom === 1 ? 'has' : 'have'} no room - add one</button>` : ''}
+    ${jobBody(ev)}
   </div>`;
+}
+/** "At Kona? Tap for Time in" - only while the app is open, location stays on the phone (Colby 12/7). */
+function hereBanner(v) {
+  if (!S.here || S.as || S.day !== today()) return '';
+  const ev = v.events.find(e => e.id === S.here);
+  if (!ev || ev.tin || ev.close || S.hereNo[ev.id]) return '';
+  return `<div class="here"><button data-a="tin" data-ev="${esc(ev.id)}">📍 At ${esc(ev.title.replace(/^\d{4,7}\s*-\s*/, '').split(' - ')[0])}? Tap for Time in</button><button class="x" data-a="hereno" data-ev="${esc(ev.id)}" aria-label="Not now">✕</button></div>`;
 }
 function renderMain() {
   const m = $('#main');
   const v = view();
   const t = today(), isToday = S.day === t, isPast = S.day < t;
-  let h = `<div class="dayname">${esc(dayLabel(S.day))}${isToday ? ' - Today' : ''}</div>`;
-  if (S.meta.owner && !S.as && KEY && DEPLOY) h += '<button class="nearbyB" data-a="nearby">📍 Nearby measures</button>';
   if (!KEY || !DEPLOY) { m.innerHTML = '<div class="msg">This link is missing its key.<br>Open the link Colby sent you, then add it to your home screen.</div>'; return; }
+  const ev = S.open && v ? v.events.find(e => e.id === S.open && e.job) : null;
+  if (S.open && v && !ev) S.open = null;   // the job left this day
+  let h = '';
+  if (ev) {   // one job on its own screen (Colby 12/7)
+    h += `<div class="jtop"><button class="back" data-a="back">‹ All jobs</button><span class="dayname">${esc(dayLabel(S.day))}${isToday ? ' - Today' : ''}</span></div>`;
+    h += hereBanner(v);
+    if (S.err) h += `<div class="flag">No signal - showing the calendar from ${esc(clock(S.at))}.</div>`;
+    h += card(ev, isToday, isPast);
+    m.innerHTML = h;
+    return;
+  }
+  h = `<div class="dayname">${esc(dayLabel(S.day))}${isToday ? ' - Today' : ''}</div>`;
+  if (S.meta.owner && !S.as) h += '<button class="nearbyB" data-a="nearby">📍 Nearby measures</button>';
   if (!v) {
     h += `<div class="msg">${S.err ? 'No signal - this day has not been loaded on this phone yet.<br><small>' + esc(S.err) + '</small>' : 'Loading the calendar…'}</div>`;
   } else {
+    h += hereBanner(v);
     if (S.err) h += `<div class="flag">No signal - showing the calendar from ${esc(clock(S.at))}.</div>`;
     if (S.as && S.vw) {
       if (S.vw.maxDay && S.day > S.vw.maxDay) h += `<div class="flag gray">${esc(crewLabel())} can't see this day yet - his app shows through ${esc(dayLabel(S.vw.maxDay))}.</div>`;
@@ -681,12 +1054,13 @@ function renderMain() {
     if (needs.length) h += `<div class="flag">Needs a close-out:${needs.map(e => `<button data-a="goto" data-ev="${esc(e.id)}">Stop ${e.stop} - ${esc(e.title)}</button>`).join('')}</div>`;
     if (!v.events.length) h += '<div class="msg">Nothing on the calendar this day.</div>';
     v.events.forEach(e => {
-      h += e.job ? card(e, isToday, isPast)
+      h += e.job ? jobRow(e)
         : `<div class="row"><b>${esc(t12(e.start))}${e.end ? ' – ' + esc(t12(e.end)) : ''}</b> ${esc(e.title)}${e.where ? ' · <a data-map="' + esc(e.where) + '" href="' + esc(mapsLink(e.where)) + '" target="_blank" rel="noopener">' + esc(e.where) + '</a>' : ''}</div>`;
     });
   }
   const sentToday = S.log.filter(l => ymd(new Date(l.t)) === t);
   if (!S.as) h += `<details class="sent"${S.openLog ? ' open' : ''}><summary>Sent today: ${sentToday.length} ✓</summary>${sentToday.length ? sentToday.map(l => `<div>${esc(clock(l.t))} - ${esc(l.d)}</div>`).join('') : '<div>Nothing sent yet today.</div>'}</details>`;
+  h += `<button class="bigt" data-a="bigtext">Aa Large text: ${S.bigText ? 'On' : 'Off'}</button>`;
   h += `<p class="ver">AGM Crew App ${VERSION}${navigator.standalone || matchMedia('(display-mode: standalone)').matches ? '' : ' - open it from the home-screen icon, not the browser'}</p>`;
   m.innerHTML = h;
 }
@@ -763,6 +1137,21 @@ function miles(a, b) {
   return 2 * R * Math.asin(Math.sqrt(h));
 }
 const daysSince = d => d ? Math.max(0, Math.round((toDate(today()) - toDate(d)) / 864e5)) : null;
+/** "You're here" (Colby 12/7): while the app is open on today, every 2 minutes, is the phone within ~300 ft of a stop
+    with no Time in? Map points come with the day from Google; the phone's location never leaves the phone. */
+function checkHere(force) {
+  if (S.as || S.day !== today() || !S.data || !navigator.geolocation || document.visibilityState === 'hidden') return;
+  const open = S.data.events.filter(e => e.job && e.lat != null && !e.tin && !e.close);
+  if (!open.length) { S.here = null; return; }
+  if (!force && Date.now() - S.hereAt < 120000) return;
+  S.hereAt = Date.now();
+  navigator.geolocation.getCurrentPosition(p => {
+    const me = { lat: p.coords.latitude, lng: p.coords.longitude };
+    let best = null, bd = 0.06;   // miles - about 300 ft
+    open.forEach(e => { const d = miles(me, e); if (d <= bd) { bd = d; best = e.id; } });
+    if (best !== S.here) { S.here = best; render(); }
+  }, () => { /* location off: no banner */ }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+}
 async function openNearby() {
   const s = { type: 'nearby', data: null, err: '', sort: 'near', pos: null, posErr: '', scope: (await kvGet('nbScope')) || 'mine' };
   const c = await kvGet('nearby');
@@ -825,80 +1214,152 @@ function nearbyHtml(s) {
 /* ---------- the pop-up sheets ---------- */
 function openSheet(s) { S.sheet = s; renderSheet(); }
 function closeSheet() {
-  const s = S.sheet;
   S.sheet = null; $('#sheet').hidden = true; $('#sheet').innerHTML = '';
-  if (s && s.type === 'room' && !s.later) releaseBatch(s.batch, '');   // closed without a room = Skip
 }
 function pickBtns(list, chosen, act) {
   return list.map(r => `<button data-a="${act}" data-v="${esc(r)}" aria-pressed="${chosen.includes(r)}">${esc(r)}</button>`).join('');
+}
+const TALK = '<div class="hint">Tip: tap 🎤 on your keyboard to talk instead of typing.</div>';
+/** Close-out choices by job type (Colby 12/7): measures say Measure complete / Install complete, the rest Job complete. */
+const PICKS = {
+  'Measure complete': { result: 'Done', kind: 'Measure' }, 'Install complete': { result: 'Done', kind: 'Install on measure' },
+  'Job complete': { result: 'Done', kind: 'Job' }, 'Partly': { result: 'Partly' }, 'Not done': { result: 'Not done' },
+  'Customer canceled / rescheduled': { result: 'Canceled', kind: 'Canceled' }
+};
+function pickOf(c, measure) {
+  if (!c || !c.result) return '';
+  if (c.result === 'Canceled') return 'Customer canceled / rescheduled';
+  if (c.result === 'Done') return c.kind === 'Install on measure' ? 'Install complete' : measure ? 'Measure complete' : 'Job complete';
+  return c.result;
+}
+function closeHtml(s) {
+  const picks = s.measure ? ['Measure complete', 'Install complete', 'Partly', 'Not done', 'Customer canceled / rescheduled'] : ['Job complete', 'Partly', 'Not done', 'Customer canceled / rescheduled'];
+  const P0 = PICKS[s.pick] || {};
+  let h = `<h3>Close-out</h3><div class="sub">${esc(s.title)}</div>
+    <div class="pick big">${picks.map(r => `<button data-a="result" data-v="${esc(r)}" data-r="${esc((PICKS[r] || {}).result || '')}" aria-pressed="${s.pick === r}">${r === 'Not done' ? 'Not done<br><small>our side</small>' : esc(r)}</button>`).join('')}</div>`;
+  if (!s.pick) return h + `<div class="actions"><button class="alt" data-a="cancel">Cancel</button><button data-a="sendclose" disabled>Send</button></div>`;
+  if (P0.result === 'Canceled') {
+    h += `<label class="lb">Why? (no work done)</label><div class="pick">${pickBtns(S.meta.cancelReasons && S.meta.cancelReasons.length ? S.meta.cancelReasons : ["Couldn't reach customer", 'Customer canceled', 'Customer asked to reschedule', 'Other'], [s.reason], 'creason')}</div>
+      <input type="text" id="cdetail" placeholder="What happened? e.g. knocked and called twice, no answer" maxlength="300" value="${esc(s.detail)}" autocomplete="off">
+      <label class="lb">What's next?</label><div class="pick">${pickBtns(S.meta.nextSteps && S.meta.nextSteps.length ? S.meta.nextSteps : ['Customer gave a new date', 'Customer will call the office', 'Customer canceled the job', "Don't know"], [s.next], 'cnext')}</div>
+      ${s.next === 'Customer gave a new date' ? `<input type="text" id="casked" placeholder="The day / time they asked for" maxlength="120" value="${esc(s.asked)}" autocomplete="off">` : ''}
+      <div class="meta">Colby gets an email right away. Nothing is rebooked until the customer agrees a date. The office is not emailed.</div>
+      <label class="lb" for="txt">Notes (optional)</label><textarea id="txt" placeholder="Anything about rescheduling">${esc(s.note)}</textarea>${TALK}`;
+    return h + `<div class="actions"><button class="alt" data-a="cancel">Cancel</button><button data-a="sendclose"${s.reason ? '' : ' disabled'}>Send</button></div>`;
+  }
+  if (P0.result === 'Partly' || P0.result === 'Not done') {
+    h += `<label class="lb">Why</label><div class="pick">${pickBtns(S.meta.reasons, s.why, 'why')}</div>
+      <label class="lb">Return trip needs</label><div class="pick">${pickBtns(S.meta.needs, s.needs, 'needs')}</div>
+      <label class="lb">About how long</label><div class="step"><button class="alt" data-a="hrs" data-v="-0.5">−</button><span class="v">${s.hours} hr${s.hours === 1 ? '' : 's'}</span><button class="alt" data-a="hrs" data-v="0.5">+</button></div>
+      <label class="lb">How many men</label><div class="step"><button class="alt" data-a="men" data-v="-1">−</button><span class="v">${s.men}</span><button class="alt" data-a="men" data-v="1">+</button></div>`;
+  }
+  if (P0.result === 'Done' && P0.kind !== 'Measure' && !s.photos) {   // a nudge, never forced (Colby 12/7)
+    h += `<div class="nudge">No photos yet - take finished photos? <label class="btn alt cam">📷 Take photo<input type="file" accept="image/*" capture="environment" data-ev="${esc(s.evId)}"></label></div>`;
+  }
+  h += `<label class="lb" for="txt">Close-out notes</label><textarea id="txt" placeholder="What was done, what is left">${esc(s.note)}</textarea>`;
+  if (P0.result === 'Partly' || (P0.result === 'Done' && P0.kind !== 'Measure')) {
+    h += `<label class="lb" for="inv">For the invoice <span class="pl">(emailed to the office)</span></label><textarea id="inv" class="short" placeholder="Parts used, sizes, extra work - no prices">${esc(s.invoice)}</textarea>`;
+  }
+  h += `<label class="lb" for="cnote">Notes for the next crew <span class="pl">(stays with the job, not emailed)</span></label><textarea id="cnote" class="short" placeholder="e.g. gate sticks, lift it to open">${esc(s.crewNote)}</textarea>${TALK}`;
+  if (P0.kind === 'Install on measure') h += '<div class="meta">The office gets an email that it was installed on this visit. Today\'s photos move to Completed.</div>';
+  return h + `<div class="actions"><button class="alt" data-a="cancel">Cancel</button><button data-a="sendclose">Send</button></div>`;
+}
+/** After a close-out: where to next (Colby 12/7). */
+function nextHtml(s) {
+  const v = view();
+  const jobs = v ? v.events.filter(e => e.job) : [];
+  const i = jobs.findIndex(e => e.id === s.evId);
+  const nx = jobs.slice(i + 1).find(e => !e.close) || jobs.find(e => !e.close && e.id !== s.evId);
+  let h = '<h3>Close-out saved ✓</h3>';
+  if (!nx) return h + `<div class="msg">That was the last open stop today.</div><div class="actions"><button data-a="back">Back to the list</button></div>`;
+  let J = null;
+  try { J = parseJob(nx.lines || [], { callAhead: nx.callAhead || [] }); } catch (e) { J = null; }
+  const ph = J && J.main && J.main.phones[0];
+  h += `<div class="sub">Next: Stop ${nx.stop} · ${esc(t12(nx.start))}</div><div class="nxt">${esc(nx.title)}</div>${unitBadge(nx)}`;
+  if (J && J.callAhead.length) h += `<div class="access"><div class="alabel">Call ahead</div>${J.callAhead.map(x => `<div>${withCalls(x)}</div>`).join('')}</div>`;
+  h += '<div class="btns two">' + (nx.where ? `<a class="btn" data-map="${esc(nx.where)}" href="${esc(mapsLink(nx.where))}" target="_blank" rel="noopener">📍 Directions</a>` : '') +
+    (ph ? `<a class="btn" href="tel:+1${esc(ph.digits)}">📞 Call ${esc(J.main.name.split(' ')[0])}</a>` : '') + '</div>';
+  return h + `<div class="actions"><button class="alt" data-a="back">Back to the list</button><button class="alt" data-a="open" data-ev="${esc(nx.id)}">Open stop ${nx.stop}</button></div>`;
 }
 function renderSheet() {
   const s = S.sheet, el = $('#sheet');
   if (!s) { el.hidden = true; el.innerHTML = ''; return; }
   let h = '';
-  if (s.type === 'close') {
-    const notDone = s.result && s.result !== 'Done';
-    h = `<h3>Close-out</h3><div class="sub">${esc(s.title)}</div>
-      <div class="pick big">${['Done', 'Partly', 'Not done'].map(r => `<button data-a="result" data-v="${r}" aria-pressed="${s.result === r}">${r}</button>`).join('')}</div>
-      ${notDone ? `<label class="lb">Why</label><div class="pick">${pickBtns(S.meta.reasons, s.why, 'why')}</div>
-        <label class="lb">Return trip needs</label><div class="pick">${pickBtns(S.meta.needs, s.needs, 'needs')}</div>
-        <label class="lb">About how long</label><div class="step"><button class="alt" data-a="hrs" data-v="-0.5">−</button><span class="v">${s.hours} hr${s.hours === 1 ? '' : 's'}</span><button class="alt" data-a="hrs" data-v="0.5">+</button></div>
-        <label class="lb">How many men</label><div class="step"><button class="alt" data-a="men" data-v="-1">−</button><span class="v">${s.men}</span><button class="alt" data-a="men" data-v="1">+</button></div>` : ''}
-      <label class="lb" for="txt">Notes</label><textarea id="txt" placeholder="What was done, what is left, anything the office should know">${esc(s.note)}</textarea>
-      <div class="actions"><button class="alt" data-a="cancel">Cancel</button><button data-a="sendclose" ${s.result ? '' : 'disabled'}>Send</button></div>`;
-  } else if (s.type === 'note') {
-    h = `<h3>Note for the office</h3><div class="sub">${esc(s.title)}<br>Emailed to Colby, Doris and Pam.</div>
-      <textarea id="txt" placeholder="Type the note">${esc(s.note)}</textarea>
+  if (s.type === 'close') h = closeHtml(s);
+  else if (s.type === 'note' || s.type === 'jnote') {
+    h = s.type === 'note'
+      ? `<h3>✉️ Note for the office</h3><div class="sub">${esc(s.title)}<br>Emailed to Colby, Doris and Pam. For wrong addresses, contact changes and the like.</div>`
+      : `<h3>📝 Job note</h3><div class="sub">${esc(s.title)}<br>Stays with the job - the next crew sees it. Not emailed.</div>`;
+    h += `<textarea id="txt" placeholder="Type the note">${esc(s.note)}</textarea>${TALK}
       <div class="actions"><button class="alt" data-a="cancel">Cancel</button><button data-a="sendnote">Send</button></div>`;
   } else if (s.type === 'time') {
     h = `<h3>${s.which === 'in' ? 'Time in' : 'Time out'}</h3><div class="sub">${esc(s.title)}<br>${esc(dayLabel(s.day))}</div>
       <input type="time" id="tval" value="${esc(s.value)}">
       <div class="actions"><button class="alt" data-a="cancel">Cancel</button><button data-a="savetime">Save</button></div>`;
-  } else if (s.type === 'nearby') {
-    h = nearbyHtml(s);
-  } else if (s.type === 'gallery') {
-    h = galleryHtml(s);
-  } else if (s.type === 'room') {
-    // Paperwork first (CA16): a photo of the road copy or measure sheet is named "[ticket] - Road copy - [date] - 01"
-    // and the evening wrap-up reads and files it like a scan.
-    const isPaper = r => PAPER.some(p => p.toLowerCase() === String(r).toLowerCase());
-    const rooms = S.meta.rooms.concat((S.myRooms || []).filter(r => !S.meta.rooms.includes(r))).filter(r => !isPaper(r));
-    h = `<h3>Which room?</h3><div class="sub">${esc(s.title)}${s.later ? '<br>For the photos that have no room.' : ''}</div>
-      <div class="pick paper">${PAPER.map(r => `<button data-a="room" data-v="${esc(r)}">📄 ${esc(r)}</button>`).join('')}</div>
+  } else if (s.type === 'askclose') {
+    h = `<h3>Time out ${esc(t12(s.time))} saved</h3><div class="sub">${esc(s.title)}</div><div class="meta">Close out the job now?</div>
+      <div class="actions"><button class="alt" data-a="cancel">Later</button><button data-a="close" data-ev="${esc(s.evId)}">Close out</button></div>`;
+  } else if (s.type === 'next') h = nextHtml(s);
+  else if (s.type === 'nearby') h = nearbyHtml(s);
+  else if (s.type === 'gallery') h = galleryHtml(s);
+  else if (s.type === 'tray') h = trayHtml(s);
+  else if (s.type === 'scan') h = scanHtml(s);
+  else if (s.type === 'room') {   // a room for photos already sent with no room
+    const rooms = S.meta.rooms.concat((S.myRooms || []).filter(r => !S.meta.rooms.includes(r)));
+    h = `<h3>Which room?</h3><div class="sub">${esc(s.title)}<br>For the photos that have no room.</div>
       <div class="pick">${rooms.map(r => `<button data-a="room" data-v="${esc(r)}">${esc(r)}</button>`).join('')}</div>
       <div class="typed"><input type="text" id="roomTxt" placeholder="Other room" maxlength="30" autocomplete="off"><button data-a="roomtyped">Use</button></div>
-      ${s.later ? '' : '<div class="prog" id="prog"></div>'}
-      <div class="actions"><button class="alt" data-a="${s.later ? 'cancel' : 'skip'}">${s.later ? 'Cancel' : 'Skip'}</button></div>`;
+      <div class="actions"><button class="alt" data-a="cancel">Cancel</button></div>`;
   }
+  const keep = el.querySelector('.pane'), top = keep ? keep.scrollTop : 0, same = el.dataset.t === s.type && !el.hidden;
   el.innerHTML = '<div class="pane' + (s.type === 'gallery' || s.type === 'nearby' ? ' full' : '') + '" role="dialog">' + h + '</div>';
+  el.dataset.t = s.type;
+  if (same) el.querySelector('.pane').scrollTop = top;   // a re-draw keeps the place in a long sheet
   el.hidden = false;
-  if (s.type === 'room' && !s.later) progress(s.batch);
 }
+function openJob(id) {
+  if (!S.open) { S.listY = window.scrollY || 0; try { history.pushState({ job: id }, ''); } catch (e) { /* fine */ } }
+  S.open = id; closeSheet(); render();
+  try { window.scrollTo(0, 0); } catch (e) { /* fine */ }
+}
+function backToList() {
+  if (!S.open) { closeSheet(); return; }
+  S.open = null; closeSheet(); render();
+  try { window.scrollTo(0, S.listY || 0); } catch (e) { /* fine */ }
+}
+window.addEventListener('popstate', () => { if (S.open) backToList(); });
 
 /* ---------- taps ---------- */
 async function onTap(a, v, evId, el) {
   const ev = evId ? evById(evId) : null;
   const s = S.sheet;
-  if (S.as && /^(tin|tout|tedit|close|note|roomlater)$/.test(a)) { toast('Crew tabs are read only'); return; }
+  if (S.as && /^(tin|tout|tedit|close|note|jnote|roomlater|scan|tray)$/.test(a)) { toast('Crew tabs are read only'); return; }
   switch (a) {
-    case 'prev': return goDay(shiftDay(S.day, -1));
-    case 'next': return goDay(shiftDay(S.day, 1));
-    case 'today': return goDay(today());
+    case 'prev': S.open = null; return goDay(shiftDay(S.day, -1));
+    case 'next': S.open = null; return goDay(shiftDay(S.day, 1));
+    case 'today': S.open = null; return goDay(today());
     case 'refresh': return loadDay(S.day);
     case 'nearby': return openNearby();
     case 'nsort': { if (s && s.type === 'nearby') { s.sort = v; renderSheet(); } return; }
     case 'nscope': { if (s && s.type === 'nearby') { s.scope = v; kvSet('nbScope', v); renderSheet(); } return; }
     case 'tab': {
       if ((v || '') === S.as) return;
-      S.as = v || ''; S.vw = null; S.pc = S.pc || {};
+      S.as = v || ''; S.vw = null; S.pc = S.pc || {}; S.open = null;
       window.scrollTo && window.scrollTo(0, 0);
       return goDay(S.day);
     }
-    case 'goto': { const c = document.getElementById('c-' + evId); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+    case 'open': if (evId) openJob(evId); return;
+    case 'back': return backToList();
+    case 'goto': if (evId) openJob(evId); return;
+    case 'undo': $('#toast').hidden = true; return undo(v);
+    case 'bigtext': S.bigText = !S.bigText; document.documentElement.classList.toggle('big', S.bigText); kvSet('big', S.bigText); return render();
+    case 'hereno': S.hereNo[evId] = 1; return render();
     case 'tin': case 'tout': {
       if (!ev) return;
       const which = a === 'tin' ? 'in' : 'out', now = hhmmNow();
-      return addItem(ev, { kind: 'time', which, time: now, changed: false }, (which === 'in' ? 'Time in ' : 'Time out ') + t12(now));
+      await addItem(ev, { kind: 'time', which, time: now, changed: false }, (which === 'in' ? 'Time in ' : 'Time out ') + t12(now));
+      if (which === 'out' && !ev.close) openSheet({ type: 'askclose', evId: ev.id, title: ev.title, time: now });   // Colby 12/7
+      return;
     }
     case 'tedit': if (ev) openSheet({ type: 'time', evId: ev.id, title: ev.title, which: v, day: S.day, value: (v === 'in' ? ev.tin : ev.tout) || hhmmNow() }); return;
     case 'savetime': {
@@ -912,41 +1373,71 @@ async function onTap(a, v, evId, el) {
     case 'close': {
       if (!ev) return;
       const c = ev.close || {};
-      return openSheet({ type: 'close', evId: ev.id, title: ev.title, result: c.result || '', why: (c.why || []).slice(), needs: (c.needs || []).slice(),
-        hours: c.hours || 1, men: c.men || 2, note: c.note || '' });
+      const measure = isMeasureEv(ev);
+      const r0 = /^(.*?)(?: - (.*))?$/.exec(c.reason || '') || [];
+      return openSheet({ type: 'close', evId: ev.id, title: ev.title, measure, pick: pickOf(c, measure), why: (c.why || []).slice(), needs: (c.needs || []).slice(),
+        hours: c.hours || 1, men: c.men || 2, note: c.note || '', invoice: '', crewNote: '', reason: r0[1] || '', detail: r0[2] || '', next: c.next || '', asked: c.asked || '',
+        photos: (ev.photos || 0) + ((ev.pend || {}).photos || 0) + ((ev.pend || {}).tray || 0) + (S.pc[ev.id] || 0) });
     }
-    case 'result': s.result = v; return renderSheet();
+    case 'result': s.pick = v; return renderSheet();
+    case 'creason': s.reason = v; return renderSheet();
+    case 'cnext': s.next = v; return renderSheet();
     case 'why': case 'needs': { const L = s[a]; const i = L.indexOf(v); if (i >= 0) L.splice(i, 1); else L.push(v); return renderSheet(); }
     case 'hrs': s.hours = Math.min(10, Math.max(0.5, s.hours + Number(v))); return renderSheet();
     case 'men': s.men = Math.min(6, Math.max(1, s.men + Number(v))); return renderSheet();
     case 'sendclose': {
-      if (!s.result) return;
+      const P0 = PICKS[s.pick];
+      if (!P0) return;
+      if (P0.result === 'Canceled' && !s.reason) { toast('Pick why first'); return; }
       const e2 = evById(s.evId); const k = s;
       closeSheet();
       if (!e2) return;
-      const done = k.result === 'Done';
-      const fill = S.day === today() && !e2.tout ? hhmmNow() : null;   // closing out today with no Time out: now is the Time out
-      return addItem(e2, { kind: 'closeout', result: k.result, why: done ? [] : k.why, needs: done ? [] : k.needs, hours: done ? null : k.hours,
-        men: done ? null : k.men, note: k.note.trim(), fillOut: fill }, 'Close-out (' + k.result + ')');
+      const plain = P0.result === 'Done' || P0.result === 'Canceled';
+      const fill = P0.result !== 'Canceled' && S.day === today() && !e2.tout ? hhmmNow() : null;   // closing out today with no Time out: now is the Time out
+      const cancel = P0.result === 'Canceled';
+      await addItem(e2, { kind: 'closeout', result: P0.result, closeKind: P0.kind || (P0.result === 'Done' ? '' : (k.measure ? 'Measure' : 'Job')),
+        why: plain ? [] : k.why, needs: plain ? [] : k.needs, hours: plain ? null : k.hours, men: plain ? null : k.men, note: k.note.trim(), fillOut: fill,
+        invoice: P0.result === 'Partly' || (P0.result === 'Done' && P0.kind !== 'Measure') ? k.invoice.trim() : '', crewNote: k.crewNote.trim(),
+        reason: cancel ? k.reason : '', detail: cancel ? k.detail.trim() : '', nextStep: cancel ? k.next : '', asked: cancel && k.next === 'Customer gave a new date' ? k.asked.trim() : '' },
+        'Close-out (' + closeLabel(P0.result, P0.kind) + ')');
+      if (S.day === today() && !S.as) openSheet({ type: 'next', evId: e2.id });   // Colby 12/7: where to next
+      return;
     }
     case 'note': if (ev) openSheet({ type: 'note', evId: ev.id, title: ev.title, note: '' }); return;
+    case 'jnote': if (ev) openSheet({ type: 'jnote', evId: ev.id, title: ev.title, note: '' }); return;
     case 'sendnote': {
       const text = s.note.trim();
       if (!text) { toast('Type the note first'); return; }
-      const e2 = evById(s.evId); closeSheet();
-      if (e2) return addItem(e2, { kind: 'note', note: text }, 'Note');
+      const e2 = evById(s.evId), job = s.type === 'jnote'; closeSheet();
+      if (e2) return addItem(e2, { kind: 'note', ntype: job ? 'Job' : 'Office', note: text }, job ? 'Job note' : 'Note');
       return;
     }
+    case 'tray': if (ev) { openSheet({ type: 'tray', evId: ev.id, title: ev.title, day: S.day, sel: new Set(trayItems(ev.id).map(i => i.id)), ready: 0, total: 0 }); } return;
+    case 'tpick': { if (s.sel.has(v)) s.sel.delete(v); else s.sel.add(v); return renderSheet(); }
+    case 'tsel': { s.sel = new Set(v === 'all' ? trayItems(s.evId, s.day).map(i => i.id) : []); return renderSheet(); }
+    case 'tdel': { await qDel(v); dropUrl(v); s.sel.delete(v); await refreshQ(); renderSheet(); render(); return; }
+    case 'troom': case 'troomtyped': {
+      const room = a === 'troom' ? v : (($('#roomTxt') || {}).value || '').trim().replace(/[\/\\:*?"<>|]/g, ' ').replace(/\s+/g, ' ').slice(0, 30);
+      if (a === 'troomtyped' && !room) { toast('Type the room first'); return; }
+      if (a === 'troomtyped') { S.myRooms = [room].concat((S.myRooms || []).filter(r => r !== room)).slice(0, 12); kvSet('myRooms', S.myRooms); }
+      for (const it of trayItems(s.evId, s.day).filter(i => s.sel.has(i.id))) { it.room = room; await qPut(it); }
+      s.sel = new Set();   // done with those - pick the next ones
+      await refreshQ(); return renderSheet();
+    }
+    case 'tsend': return traySend(s);
+    case 'scan': if (ev) return openScan(ev); return;
+    case 'scanuse': return scanUse(s);
+    case 'scanredo': { if (s.cur) try { URL.revokeObjectURL(s.cur.url); } catch (e) { /* fine */ } s.cur = null; s.step = 'list'; return renderSheet(); }
+    case 'scandel': { s.pages = s.pages.filter(p => p.id !== v); return renderSheet(); }
+    case 'scandoc': s.doc = v; return renderSheet();
+    case 'scansend': return scanSend(s);
     case 'room': case 'roomtyped': {
       const room = a === 'room' ? v : (($('#roomTxt') || {}).value || '').trim().replace(/[\/\\:*?"<>|]/g, ' ').replace(/\s+/g, ' ').slice(0, 30);
       if (!room) { toast('Type the room first'); return; }
       if (a === 'roomtyped') { S.myRooms = [room].concat((S.myRooms || []).filter(r => r !== room)).slice(0, 12); kvSet('myRooms', S.myRooms); }
-      const k = s; S.sheet = null; renderSheet();
-      if (k.later) return roomLater(k.evId, room);
-      toast('Room: ' + room);
-      return releaseBatch(k.batch, room);
+      const k = s; closeSheet();
+      return roomLater(k.evId, room);
     }
-    case 'skip': closeSheet(); return;
     case 'cancel': closeSheet(); return;
     case 'roomlater': if (ev) openSheet({ type: 'room', evId: ev.id, title: ev.title, later: true }); return;
     case 'gallery': if (ev) return openGallery(ev); return;
@@ -980,8 +1471,13 @@ document.addEventListener('click', e => {
   e.preventDefault();
   onTap(el.dataset.a, el.dataset.v, el.dataset.ev, el).catch(err => toast('Problem: ' + (err.message || err)));
 });
-document.addEventListener('input', e => { if (e.target.id === 'txt' && S.sheet) S.sheet.note = e.target.value; });
-document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'roomTxt') { e.preventDefault(); onTap('roomtyped'); } });
+document.addEventListener('input', e => {
+  const s = S.sheet; if (!s) return;
+  const id = e.target.id, val = e.target.value;
+  if (id === 'txt') s.note = val; else if (id === 'inv') s.invoice = val; else if (id === 'cnote') s.crewNote = val;
+  else if (id === 'cdetail') s.detail = val; else if (id === 'casked') s.asked = val; else if (id === 'docTxt') s.other = val;
+});
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'roomTxt') { e.preventDefault(); onTap(S.sheet && S.sheet.type === 'tray' ? 'troomtyped' : 'roomtyped'); } });
 document.addEventListener('toggle', e => {
   const t = e.target;
   if (!t.classList) return;
@@ -989,7 +1485,13 @@ document.addEventListener('toggle', e => {
   if (t.dataset && t.dataset.k) { S.openDet = S.openDet || new Set(); if (t.open) S.openDet.add(t.dataset.k); else S.openDet.delete(t.dataset.k); }
 }, true);
 document.addEventListener('change', e => {
-  if (e.target.id === 'dayIn') { goDay(e.target.value); return; }
+  if (e.target.id === 'dayIn') { S.open = null; goDay(e.target.value); return; }
+  const sc = e.target.closest('input[type=file][data-scan]');
+  if (sc) {
+    const f = (sc.files || [])[0]; sc.value = '';
+    if (f && S.sheet && S.sheet.type === 'scan') scanShot(S.sheet, f).catch(err => toast('Problem with the scan: ' + (err.message || err)));
+    return;
+  }
   const inp = e.target.closest('input[type=file][data-ev]');
   if (!inp) return;
   const ev = evById(inp.dataset.ev);
@@ -1025,6 +1527,7 @@ window.addEventListener('online', () => { renderBar(); loadDay(S.day); pump(); }
 window.addEventListener('offline', () => renderBar());
 window.addEventListener('pageshow', () => pump());
 setInterval(() => { if (document.visibilityState === 'visible' && !S.loading && Date.now() - S.at > 110000) loadDay(S.day); }, 30000);
+setInterval(() => checkHere(), 30000);
 
 /* ---------- start ---------- */
 (async function start() {
@@ -1038,8 +1541,10 @@ setInterval(() => { if (document.visibilityState === 'visible' && !S.loading && 
     S.pc = (await kvGet('pc')) || {};
     const c = await kvGet('day:' + S.day);
     if (c) { S.data = c.data; S.at = c.at; }
-    // photos left waiting for a room when the app was closed go with no room (a room can be added after)
-    for (const it of await qAll()) if (it.type === 'photo' && it.hold) { it.hold = false; await qPut(it); }
+    // photos held by an older version (room question) go with no room; tray photos wait for Send (v2.0)
+    for (const it of await qAll()) if (it.type === 'photo' && it.hold && !it.tray) { it.hold = false; await qPut(it); }
+    S.bigText = !!(await kvGet('big'));
+    document.documentElement.classList.toggle('big', S.bigText);
     await refreshQ();
   } catch (e) {
     S.err = 'Phone storage problem: ' + (e.message || e);

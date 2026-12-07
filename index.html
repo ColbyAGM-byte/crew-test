@@ -157,6 +157,72 @@
   .prog { font-size:14px; color:var(--warn); font-weight:600; margin-top:10px; min-height:18px; }
   #toast { position:fixed; left:12px; right:12px; bottom:calc(env(safe-area-inset-bottom) + 14px); background:#1d2430; color:#fff; border-radius:12px; padding:12px 14px; font-size:15px; z-index:30; text-align:center; }
   #toast[hidden] { display:none; }
+  /* v2.0 (Colby 12/7) - no side-to-side drag: the page scrolls up and down only; pinch-zoom stays */
+  html, body { overflow-x:hidden; max-width:100%; overscroll-behavior-x:none; }
+  body { touch-action:pan-y pinch-zoom; }
+  main, .pane { overflow-wrap:anywhere; }
+  .crop, .crop * { touch-action:none; }
+  /* the day's list */
+  .jrow { display:flex; align-items:center; gap:10px; width:100%; text-align:left; background:var(--card); color:var(--ink); border:2px solid #b9c7da; border-radius:14px; padding:11px 10px; margin:0 0 10px; box-shadow:0 1px 4px rgba(20,40,80,.08); font-weight:500; }
+  .jrow.closed { border-color:#8cc5a2; background:#f6fbf8; } .jrow.needs { border-color:#e2b866; background:#fffaf0; }
+  .jrow .stop { flex:0 0 30px; }
+  .jr { flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
+  .jrt { font-size:14px; color:var(--soft); } .jrn { font-size:16px; font-weight:700; word-break:break-word; } .jru { font-size:14px; font-weight:700; color:#1d2430; }
+  .mks { display:flex; flex-wrap:wrap; gap:5px; margin-top:4px; }
+  .mk { font-size:12px; font-weight:700; border-radius:12px; padding:2px 8px; background:#eef1f5; color:var(--soft); }
+  .mk.g { background:var(--okbg); color:var(--ok); } .mk.y { background:var(--warnbg); color:var(--warn); } .mk.r { background:var(--badbg); color:var(--bad); } .mk.gr { background:#e3e7ee; color:#3b4656; }
+  .chip.gr { background:#e3e7ee; color:#3b4656; }
+  .chev { font-size:26px; color:#9aa6b6; flex:0 0 auto; }
+  .jtop { display:flex; align-items:center; gap:10px; margin:0 0 10px; }
+  .jtop .dayname { margin:0; }
+  button.back { background:#fff; color:var(--blue); border:2px solid var(--blue); padding:8px 14px; }
+  .crewnotes { background:#eef6ee; border:2px solid #b7d8bd; border-radius:10px; padding:8px 10px; margin-top:10px; font-size:15px; }
+  .crewnotes .alabel { color:#2b5a33; font-weight:800; font-size:13px; }
+  .crewnotes .cn { padding:3px 0; border-top:1px solid #d3e7d6; } .crewnotes .cn:first-of-type { border-top:0; }
+  button.traynote { display:block; width:100%; margin-top:10px; background:var(--warnbg); color:var(--warn); border:2px solid #e2b866; }
+  .card .job { margin-top:14px; padding-top:10px; border-top:1px solid var(--line); }
+  /* photo tray */
+  .tray { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; margin:10px 0; }
+  .tray .ti { position:relative; }
+  .tray .tpick { display:block; width:100%; padding:0; aspect-ratio:1/1; overflow:hidden; border-radius:9px; background:#dfe4ea; border:3px solid transparent; position:relative; }
+  .tray .ti.on .tpick { border-color:var(--blue); }
+  .tray img { width:100%; height:100%; object-fit:cover; display:block; } .tray img:not([src]), .tray img[src=""] { visibility:hidden; }
+  .troom { position:absolute; left:0; right:0; bottom:0; font-size:11px; font-weight:700; background:rgba(0,0,0,.62); color:#fff; padding:2px 4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .tchk { position:absolute; top:4px; left:4px; background:var(--blue); color:#fff; border-radius:50%; width:22px; height:22px; font-size:14px; display:flex; align-items:center; justify-content:center; }
+  .tdel { position:absolute; top:3px; right:3px; width:28px; height:28px; padding:0; border-radius:50%; background:rgba(0,0,0,.6); color:#fff; font-size:14px; }
+  .btns.two { grid-template-columns:1fr 1fr; }
+  a.btn { display:block; text-decoration:none; font-size:15px; font-weight:600; border-radius:11px; padding:12px 10px; background:var(--blue); color:#fff; text-align:center; }
+  /* scan */
+  .crop { position:relative; margin:8px 0; user-select:none; -webkit-user-select:none; }
+  .crop img { display:block; width:100%; max-height:62vh; object-fit:contain; }
+  .crop svg { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+  .crop polygon { fill:rgba(31,95,168,.15); stroke:#1f5fa8; stroke-width:.6; vector-effect:non-scaling-stroke; }
+  .hdl { position:absolute; width:34px; height:34px; margin:-17px 0 0 -17px; border-radius:50%; background:rgba(31,95,168,.85); border:3px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.4); }
+  /* close-out and notes */
+  .hint { font-size:13px; color:var(--soft); margin-top:4px; }
+  textarea.short { min-height:64px; }
+  .pane input[type=text] { margin-top:8px; }
+  .nudge { margin-top:12px; padding:9px 11px; background:var(--warnbg); color:#633806; border-radius:10px; font-weight:600; font-size:15px; display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .nudge label.btn { padding:8px 12px; }
+  .pick.big { flex-wrap:wrap; } .pick.big button { flex:1 1 40%; }
+  .pick.big button[data-r="Done"][aria-pressed=true] { background:var(--ok); }
+  .pick.big button[data-r="Partly"][aria-pressed=true] { background:var(--warn); }
+  .pick.big button[data-r="Not done"][aria-pressed=true] { background:var(--bad); }
+  .pick.big button[data-r="Canceled"][aria-pressed=true] { background:#3b4656; }
+  .nxt { font-size:17px; font-weight:700; margin:4px 0; }
+  /* "You're here" */
+  .here { display:flex; gap:8px; margin:0 0 10px; }
+  .here button { flex:1; background:var(--ok); font-size:16px; }
+  .here button.x { flex:0 0 46px; background:#e3e7ee; color:#3b4656; }
+  /* Undo in the message at the bottom */
+  #toast button.undo { background:#fff; color:#1d2430; padding:6px 14px; margin-left:10px; font-size:15px; }
+  /* Large text (Colby 12/7) */
+  button.bigt { display:block; margin:16px auto 0; background:#fff; color:var(--blue); border:2px solid var(--blue); padding:8px 16px; }
+  html.big body { font-size:19px; }
+  html.big button, html.big label.btn, html.big a.btn { font-size:18px; padding:16px 12px; }
+  html.big .jrn, html.big .scope, html.big .cname { font-size:20px; } html.big .jrt, html.big .detail, html.big .lines, html.big .mk, html.big .chip { font-size:16px; }
+  html.big .top h2 { font-size:19px; } html.big .when, html.big .meta, html.big .hint { font-size:16px; }
+  html.big textarea, html.big .pane input { font-size:19px; }
 </style>
 </head>
 <body>
@@ -174,7 +240,7 @@
 <main id="main"></main>
 <div id="sheet" hidden></div>
 <div id="toast" hidden></div>
-<script src="job.js?v=1.9"></script>
-<script src="app.js?v=1.9"></script>
+<script src="job.js?v=2.0"></script>
+<script src="app.js?v=2.0"></script>
 </body>
 </html>
