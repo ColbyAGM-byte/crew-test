@@ -3,7 +3,7 @@
 // finished the next time the app is opened. An item leaves the phone only after Google confirms it.
 'use strict';
 
-const VERSION = '2.0';
+const VERSION = '2.0.1';
 const DOCS = ['Measure sheet', 'Road copy', 'Other'];   // what a scan is (v2.0 - replaces the paperwork photo buttons)
 const UNDO_MS = window.__agmUndo || 5000;   // Undo window: a tap waits this long on the phone before it is sent (Colby 12/7)
 const P = new URLSearchParams(location.search);
@@ -186,9 +186,12 @@ function applyItem(data, it, pending) {
     return;
   }
   if (it.kind === 'time') {
-    ev[it.which === 'out' ? 'tout' : 'tin'] = it.time;
+    ev[it.which === 'out' ? 'tout' : 'tin'] = it.clear ? '' : it.time;
     ev[it.which === 'out' ? 'toutE' : 'tinE'] = !!it.changed;
     if (pending) ev.pend[it.which] = true;
+  } else if (it.kind === 'closeout' && it.result === 'Removed') {   // taken back (v2.0.1)
+    ev.close = null;
+    if (pending) ev.pend.close = false;
   } else if (it.kind === 'closeout') {
     ev.close = { result: it.result, kind: it.closeKind || '', why: it.why, needs: it.needs, hours: it.hours, men: it.men, note: it.note,
       reason: it.reason ? it.reason + (it.detail ? ' - ' + it.detail : '') : '', next: it.nextStep || '', asked: it.asked || '' };
@@ -1243,8 +1246,9 @@ function closeHtml(s) {
       <input type="text" id="cdetail" placeholder="What happened? e.g. knocked and called twice, no answer" maxlength="300" value="${esc(s.detail)}" autocomplete="off">
       <label class="lb">What's next?</label><div class="pick">${pickBtns(S.meta.nextSteps && S.meta.nextSteps.length ? S.meta.nextSteps : ['Customer gave a new date', 'Customer will call the office', 'Customer canceled the job', "Don't know"], [s.next], 'cnext')}</div>
       ${s.next === 'Customer gave a new date' ? `<input type="text" id="casked" placeholder="The day / time they asked for" maxlength="120" value="${esc(s.asked)}" autocomplete="off">` : ''}
-      <div class="meta">Colby gets an email right away. Nothing is rebooked until the customer agrees a date. The office is not emailed.</div>
+      <div class="meta">Colby gets an email right away. ${s.next === 'Customer gave a new date' ? 'The schedule books the day they asked for if it fits, or Colby picks one.' : s.next === 'Customer will call the office' ? 'It goes on hold until the customer calls.' : s.next === 'Customer canceled the job' ? 'The job comes off the schedule (void).' : 'The schedule rebooks it at the next opening.'}</div>
       <label class="lb" for="txt">Notes (optional)</label><textarea id="txt" placeholder="Anything about rescheduling">${esc(s.note)}</textarea>${TALK}`;
+    if (s.had) h += `<button class="link danger" data-a="closeremove">Remove this close-out (sent on the wrong job)</button>`;
     return h + `<div class="actions"><button class="alt" data-a="cancel">Cancel</button><button data-a="sendclose"${s.reason ? '' : ' disabled'}>Send</button></div>`;
   }
   if (P0.result === 'Partly' || P0.result === 'Not done') {
@@ -1262,7 +1266,9 @@ function closeHtml(s) {
   }
   h += `<label class="lb" for="cnote">Notes for the next crew <span class="pl">(stays with the job, not emailed)</span></label><textarea id="cnote" class="short" placeholder="e.g. gate sticks, lift it to open">${esc(s.crewNote)}</textarea>${TALK}`;
   if (P0.kind === 'Install on measure') h += '<div class="meta">The office gets an email that it was installed on this visit. Today\'s photos move to Completed.</div>';
-  return h + `<div class="actions"><button class="alt" data-a="cancel">Cancel</button><button data-a="sendclose">Send</button></div>`;
+  if (s.noInWarn) h += `<div class="nudge">No Time in on this job - is this the right job? Tap Send again to close it out anyway.</div>`;
+  if (s.had) h += `<button class="link danger" data-a="closeremove">Remove this close-out (sent on the wrong job)</button>`;
+  return h + `<div class="actions"><button class="alt" data-a="cancel">Cancel</button><button data-a="sendclose">${s.noInWarn ? 'Send anyway' : 'Send'}</button></div>`;
 }
 /** After a close-out: where to next (Colby 12/7). */
 function nextHtml(s) {
@@ -1276,6 +1282,8 @@ function nextHtml(s) {
   try { J = parseJob(nx.lines || [], { callAhead: nx.callAhead || [] }); } catch (e) { J = null; }
   const ph = J && J.main && J.main.phones[0];
   h += `<div class="sub">Next: Stop ${nx.stop} · ${esc(t12(nx.start))}</div><div class="nxt">${esc(nx.title)}</div>${unitBadge(nx)}`;
+  const skipped = jobs.filter(e => !e.close && e.id !== s.evId && e.id !== nx.id && e.stop < nx.stop);   // Colby 12/7: stops done out of order
+  if (skipped.length) h += `<div class="nudge">Still open earlier: ${skipped.map(e => `<button class="link" data-a="open" data-ev="${esc(e.id)}">Stop ${e.stop} - ${esc(e.title.replace(/^\d{4,7}\s*-\s*/, '').split(' - ')[0])}</button>`).join(' ')}</div>`;
   if (J && J.callAhead.length) h += `<div class="access"><div class="alabel">Call ahead</div>${J.callAhead.map(x => `<div>${withCalls(x)}</div>`).join('')}</div>`;
   h += '<div class="btns two">' + (nx.where ? `<a class="btn" data-map="${esc(nx.where)}" href="${esc(mapsLink(nx.where))}" target="_blank" rel="noopener">📍 Directions</a>` : '') +
     (ph ? `<a class="btn" href="tel:+1${esc(ph.digits)}">📞 Call ${esc(J.main.name.split(' ')[0])}</a>` : '') + '</div>';
@@ -1295,10 +1303,14 @@ function renderSheet() {
   } else if (s.type === 'time') {
     h = `<h3>${s.which === 'in' ? 'Time in' : 'Time out'}</h3><div class="sub">${esc(s.title)}<br>${esc(dayLabel(s.day))}</div>
       <input type="time" id="tval" value="${esc(s.value)}">
-      <div class="actions"><button class="alt" data-a="cancel">Cancel</button><button data-a="savetime">Save</button></div>`;
+      <div class="actions"><button class="alt" data-a="cancel">Cancel</button><button data-a="savetime">Save</button></div>
+      ${s.had ? `<button class="link danger" data-a="cleartime">Clear this ${s.which === 'in' ? 'Time in' : 'Time out'} (tapped on the wrong job)</button>` : ''}`;
   } else if (s.type === 'askclose') {
     h = `<h3>Time out ${esc(t12(s.time))} saved</h3><div class="sub">${esc(s.title)}</div><div class="meta">Close out the job now?</div>
       <div class="actions"><button class="alt" data-a="cancel">Later</button><button data-a="close" data-ev="${esc(s.evId)}">Close out</button></div>`;
+  } else if (s.type === 'far') {
+    h = `<h3>You're not at this address</h3><div class="sub">${esc(s.title)}</div><div class="meta">The phone is more than about 1/4 mile from this job. Is this the job you're at?</div>
+      <div class="actions"><button class="alt" data-a="cancel">Cancel</button><button data-a="herego" data-ev="${esc(s.evId)}">Time in anyway</button></div>`;
   } else if (s.type === 'next') h = nextHtml(s);
   else if (s.type === 'nearby') h = nearbyHtml(s);
   else if (s.type === 'gallery') h = galleryHtml(s);
@@ -1357,11 +1369,28 @@ async function onTap(a, v, evId, el) {
     case 'tin': case 'tout': {
       if (!ev) return;
       const which = a === 'tin' ? 'in' : 'out', now = hhmmNow();
+      // Colby 12/7: a Time in tapped far from the job's address asks first (location stays on the phone; no answer = no question)
+      if (which === 'in' && ev.lat != null && navigator.geolocation && !(S.hereOk && S.hereOk[ev.id]) && S.day === today()) {
+        const pos = await new Promise(res => { let done = false; const t = setTimeout(() => { if (!done) { done = true; res(null); } }, 4000);
+          try { navigator.geolocation.getCurrentPosition(p => { if (!done) { done = true; clearTimeout(t); res(p); } }, () => { if (!done) { done = true; clearTimeout(t); res(null); } }, { enableHighAccuracy: true, timeout: 4000, maximumAge: 60000 }); } catch (e) { done = true; clearTimeout(t); res(null); } });
+        if (pos && miles({ lat: pos.coords.latitude, lng: pos.coords.longitude }, ev) > 0.25) { openSheet({ type: 'far', evId: ev.id, title: ev.title }); return; }
+      }
       await addItem(ev, { kind: 'time', which, time: now, changed: false }, (which === 'in' ? 'Time in ' : 'Time out ') + t12(now));
       if (which === 'out' && !ev.close) openSheet({ type: 'askclose', evId: ev.id, title: ev.title, time: now });   // Colby 12/7
       return;
     }
-    case 'tedit': if (ev) openSheet({ type: 'time', evId: ev.id, title: ev.title, which: v, day: S.day, value: (v === 'in' ? ev.tin : ev.tout) || hhmmNow() }); return;
+    case 'tedit': if (ev) openSheet({ type: 'time', evId: ev.id, title: ev.title, which: v, day: S.day, value: (v === 'in' ? ev.tin : ev.tout) || hhmmNow(), had: !!(v === 'in' ? ev.tin : ev.tout) }); return;
+    case 'cleartime': {   // Colby 12/7: fix a wrong tap after the Undo is gone
+      const e2 = evById(s.evId), keep = s; closeSheet();
+      if (e2 && keep.day === S.day) return addItem(e2, { kind: 'time', which: keep.which, time: '', clear: true, changed: true }, (keep.which === 'in' ? 'Time in' : 'Time out') + ' cleared');
+      return;
+    }
+    case 'closeremove': {
+      const e2 = evById(s.evId); closeSheet();
+      if (e2) return addItem(e2, { kind: 'closeout', result: 'Removed' }, 'Close-out removed');
+      return;
+    }
+    case 'herego': { const k = s; closeSheet(); const e2 = evById(k.evId); if (!e2) return; S.hereOk = S.hereOk || {}; S.hereOk[e2.id] = 1; return onTap('tin', '', e2.id); }
     case 'savetime': {
       const val = ($('#tval') || {}).value || '';
       if (!/^\d{1,2}:\d{2}/.test(val)) { toast('Pick a time first'); return; }
@@ -1377,7 +1406,7 @@ async function onTap(a, v, evId, el) {
       const r0 = /^(.*?)(?: - (.*))?$/.exec(c.reason || '') || [];
       return openSheet({ type: 'close', evId: ev.id, title: ev.title, measure, pick: pickOf(c, measure), why: (c.why || []).slice(), needs: (c.needs || []).slice(),
         hours: c.hours || 1, men: c.men || 2, note: c.note || '', invoice: '', crewNote: '', reason: r0[1] || '', detail: r0[2] || '', next: c.next || '', asked: c.asked || '',
-        photos: (ev.photos || 0) + ((ev.pend || {}).photos || 0) + ((ev.pend || {}).tray || 0) + (S.pc[ev.id] || 0) });
+        photos: (ev.photos || 0) + ((ev.pend || {}).photos || 0) + ((ev.pend || {}).tray || 0) + (S.pc[ev.id] || 0), had: !!ev.close });
     }
     case 'result': s.pick = v; return renderSheet();
     case 'creason': s.reason = v; return renderSheet();
@@ -1389,7 +1418,9 @@ async function onTap(a, v, evId, el) {
       const P0 = PICKS[s.pick];
       if (!P0) return;
       if (P0.result === 'Canceled' && !s.reason) { toast('Pick why first'); return; }
-      const e2 = evById(s.evId); const k = s;
+      const e0 = evById(s.evId);
+      if (P0.result !== 'Canceled' && e0 && !e0.tin && S.day === today() && !s.noInOk) { s.noInOk = true; s.noInWarn = true; return renderSheet(); }   // Colby 12/7: right job?
+      const e2 = e0; const k = s;
       closeSheet();
       if (!e2) return;
       const plain = P0.result === 'Done' || P0.result === 'Canceled';
