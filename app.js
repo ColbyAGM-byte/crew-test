@@ -1,9 +1,9 @@
-// AGM Crew App v2.0 (12/7/2026) - the phone page. v1.0 12/5/2026.
+// AGM Crew App v2.1 (12/9/2026) - the phone page. v2.0 12/7/2026, v1.0 12/5/2026.
 // Every tap is saved on the phone first and sent in the background. Anything not sent yet is
 // finished the next time the app is opened. An item leaves the phone only after Google confirms it.
 'use strict';
 
-const VERSION = '2.0.1';
+const VERSION = '2.1';
 const DOCS = ['Measure sheet', 'Road copy', 'Other'];   // what a scan is (v2.0 - replaces the paperwork photo buttons)
 const UNDO_MS = window.__agmUndo || 5000;   // Undo window: a tap waits this long on the phone before it is sent (Colby 12/7)
 const P = new URLSearchParams(location.search);
@@ -36,11 +36,37 @@ const withCalls = text => esc(text).replace(/(\+?1[\s.-]?)?\(?\b(\d{3})\)?[\s.-]
   (m, c, a, b, d) => '<a class="tel" href="tel:+1' + a + b + d + '">' + m + '</a>');
 const mapsLink = where => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(where);   // Google Maps for everyone (Colby 12/5)
 
-function toast(msg, undoId) {
+// v2.1 (Colby 12/9): messages show at the top and taps go straight through them - nothing ever covers a button.
+// Undo is no longer in this message: it sits on the Time in / Time out button, or in a line at the top of the screen.
+function toast(msg) {
   const t = $('#toast');
-  t.innerHTML = esc(msg) + (undoId ? ` <button class="undo" data-a="undo" data-v="${esc(undoId)}">Undo</button>` : '');
+  t.textContent = msg;
   t.hidden = false;
-  clearTimeout(toast.h); toast.h = setTimeout(() => { t.hidden = true; }, undoId ? Math.max(UNDO_MS - 300, 1500) : 3500);
+  clearTimeout(toast.h); toast.h = setTimeout(() => { t.hidden = true; }, 3000);
+}
+/* ---------- Undo (v2.1, Colby 12/9): never in the way of the next tap ---------- */
+const hrsLabel = h => h < 1 ? Math.round(h * 60) + ' min' : h + ' hr' + (h === 1 ? '' : 's');
+const HRS = [0.5, 0.75].concat(Array.from({ length: 19 }, (x, i) => 1 + i * 0.5));   // 30 min, 45 min, 1 hr, 1.5 ... 10 (Colby 12/9)
+function undoFor(evId, which) { return (S.undos || []).find(u => u.inline && u.evId === evId && u.which === which && u.until > Date.now()); }
+/** The latest Undo as a line at the top. On the main screen a saved time shows it on its own button instead;
+    on a sheet (e.g. "Close out now?" right after Time out) the line shows it too, so it is never hidden. */
+function undoLine(inSheet) {
+  const u = (S.undos || []).filter(x => (inSheet || !x.inline) && x.until > Date.now()).slice(-1)[0];
+  return u ? `<div class="undoline" data-u="${esc(u.id)}">✓ ${esc(u.label)} saved <button data-a="undo" data-v="${esc(u.id)}">Undo</button></div>` : '';
+}
+/** When an Undo runs out: take it off the screen without redrawing it (a redraw would close the keyboard or a camera). */
+function expireUndo(id) {
+  const u = (S.undos || []).find(x => x.id === id);
+  S.undos = (S.undos || []).filter(x => x.id !== id);
+  document.querySelectorAll('.undoline').forEach(el => { if (el.dataset.u === id) el.remove(); });
+  if (u && u.inline) document.querySelectorAll('button[data-a="undo"]').forEach(b => {
+    if (b.dataset.v !== id) return;
+    const ev = evById(u.evId);
+    if (!ev) { b.remove(); return; }
+    const box = document.createElement('div');
+    box.innerHTML = timeBtn(ev, u.which, S.day === today());
+    if (box.firstElementChild) b.replaceWith(box.firstElementChild);
+  });
 }
 
 /* ---------- phone storage (IndexedDB): q = items waiting, b = photo bytes, kv = day copies, log ---------- */
@@ -228,7 +254,13 @@ async function addItem(ev, fields, msg, noUndo) {
   await qPut(it);
   await refreshQ();
   render();
-  if (msg) { if (noUndo) toast(msg + ' - saved on the phone'); else toast(msg + ' - saved', it.id); }
+  if (msg && noUndo) toast(msg + ' - saved on the phone');
+  else if (msg) {   // v2.1: the Undo goes on the button (times) or in a line at the top - never over the screen
+    S.undos = (S.undos || []).filter(u => u.until > Date.now());
+    S.undos.push({ id: it.id, evId: ev.id, which: fields.kind === 'time' ? fields.which : '', inline: fields.kind === 'time' && !!fields.time, label: msg, until: Date.now() + UNDO_MS });
+    setTimeout(() => expireUndo(it.id), UNDO_MS + 150);
+    renderMain(); if (S.sheet) renderSheet();
+  }
   pump();
   return it;
 }
@@ -236,9 +268,13 @@ async function addItem(ev, fields, msg, noUndo) {
 async function undo(id) {
   const all = await qAll();
   const it = all.find(i => i.id === id);
-  if (!it) { toast('Already sent - use Change to fix it'); return; }
+  const u = (S.undos || []).find(x => x.id === id);
+  S.undos = (S.undos || []).filter(x => x.id !== id);
+  if (!it) { toast('Already sent - use Change to fix it'); render(); return; }
   await qDel(id);
-  await refreshQ(); render();
+  // a Time out or close-out taken back: the "Close out now?" / "Next stop" screen that followed it goes too
+  if (S.sheet && u && S.sheet.evId === u.evId && /^(askclose|next)$/.test(S.sheet.type)) closeSheet();
+  await refreshQ(); render(); if (S.sheet) renderSheet();
   toast('Undone');
 }
 const evById = id => { const v = view(); return v && v.events.find(e => e.id === id); };
@@ -857,6 +893,8 @@ function renderBar() {
 }
 function timeBtn(ev, which, canTap) {
   const v = which === 'in' ? ev.tin : ev.tout, label = which === 'in' ? 'Time in' : 'Time out';
+  const u = !S.as && undoFor(ev.id, which);
+  if (v && u) return `<button class="set undo" data-a="undo" data-v="${esc(u.id)}">${which === 'in' ? 'In' : 'Out'} ${esc(t12(v))} ✓<br><small>Undo</small></button>`;
   if (v) return `<button class="set" data-a="tedit" data-v="${which}" data-ev="${esc(ev.id)}">${which === 'in' ? 'In' : 'Out'} ${esc(t12(v))}${ev.pend && ev.pend[which] ? ' …' : ' ✓'}<br><small>Change</small></button>`;
   if (canTap) return `<button data-a="t${which}" data-ev="${esc(ev.id)}">${label}<br><small>tap = now</small></button>`;
   return `<button class="alt" data-a="tedit" data-v="${which}" data-ev="${esc(ev.id)}">${label}<br><small>type a time</small></button>`;
@@ -930,7 +968,7 @@ function roLine(ev) {
     if (c.next) bits.push('next: ' + c.next + (c.asked ? ' (' + c.asked + ')' : ''));
     if (c.why && c.why.length) bits.push(c.why.join(', '));
     if (c.needs && c.needs.length) bits.push('needs ' + c.needs.join(', '));
-    if (c.hours != null || c.men != null) bits.push([c.hours != null ? c.hours + ' h' : '', c.men != null ? c.men + ' men' : ''].filter(String).join(', '));
+    if (c.hours != null || c.men != null) bits.push([c.hours != null ? hrsLabel(Number(c.hours)) : '', c.men != null ? c.men + ' men' : ''].filter(String).join(', '));
     if (c.note) bits.push(c.note);
     if (bits.length) h += `<div class="ronote"><b>Close-out:</b> ${esc(bits.join(' · '))}</div>`;
   }
@@ -1025,7 +1063,38 @@ function hereBanner(v) {
   if (!ev || ev.tin || ev.close || S.hereNo[ev.id]) return '';
   return `<div class="here"><button data-a="tin" data-ev="${esc(ev.id)}">📍 At ${esc(ev.title.replace(/^\d{4,7}\s*-\s*/, '').split(' - ')[0])}? Tap for Time in</button><button class="x" data-a="hereno" data-ev="${esc(ev.id)}" aria-label="Not now">✕</button></div>`;
 }
+/* ---------- camera / photo picker open (v2.1, Colby 12/9) ----------
+   While the camera or the photo library is open, nothing on the screen is redrawn: a redraw replaced the
+   Take photo / Add photos button before the phone handed over the photo, so the first pick was lost. */
+const picking = () => S.picking && Date.now() - S.picking < 180000;
+function startPick() { S.picking = Date.now(); S.pickBack = 0; }
+function endPick() {
+  if (!S.picking) return;
+  S.picking = 0;
+  if (S.dirtyMain) { S.dirtyMain = false; renderMain(); }
+  if (S.dirtySheet) { S.dirtySheet = false; renderSheet(); }
+}
+/** Each file button hands its photos over itself, so even a button taken off the screen cannot drop them. */
+function bindFiles(root) {
+  (root || document).querySelectorAll('input[type=file]').forEach(i => { i.onchange = () => onFiles(i); });
+}
+function onFiles(inp) {
+  endPick();
+  const files = Array.from(inp.files || []);
+  try { inp.value = ''; } catch (e) { /* fine */ }
+  snapX();
+  if (!files.length) return;
+  if (inp.dataset.scan) {
+    if (S.sheet && S.sheet.type === 'scan') scanShot(S.sheet, files[0]).catch(err => toast('Problem with the scan: ' + (err.message || err)));
+    return;
+  }
+  const ev = evById(inp.dataset.ev);
+  if (ev) addPhotos(ev, files).catch(err => toast('Problem with photos: ' + (err.message || err)));
+}
+/** v2.1 (Colby 12/9): the screen sometimes sat shifted to the left - it always snaps back to the left edge. */
+function snapX() { if (window.scrollX) { try { window.scrollTo(0, window.scrollY); } catch (e) { /* fine */ } } }
 function renderMain() {
+  if (picking()) { S.dirtyMain = true; return; }
   const m = $('#main');
   const v = view();
   const t = today(), isToday = S.day === t, isPast = S.day < t;
@@ -1035,13 +1104,14 @@ function renderMain() {
   let h = '';
   if (ev) {   // one job on its own screen (Colby 12/7)
     h += `<div class="jtop"><button class="back" data-a="back">‹ All jobs</button><span class="dayname">${esc(dayLabel(S.day))}${isToday ? ' - Today' : ''}</span></div>`;
+    h += undoLine();
     h += hereBanner(v);
     if (S.err) h += `<div class="flag">No signal - showing the calendar from ${esc(clock(S.at))}.</div>`;
     h += card(ev, isToday, isPast);
-    m.innerHTML = h;
+    m.innerHTML = h; bindFiles(m); snapX();
     return;
   }
-  h = `<div class="dayname">${esc(dayLabel(S.day))}${isToday ? ' - Today' : ''}</div>`;
+  h = `<div class="dayname">${esc(dayLabel(S.day))}${isToday ? ' - Today' : ''}</div>` + undoLine();
   if (S.meta.owner && !S.as) h += '<button class="nearbyB" data-a="nearby">📍 Nearby measures</button>';
   if (!v) {
     h += `<div class="msg">${S.err ? 'No signal - this day has not been loaded on this phone yet.<br><small>' + esc(S.err) + '</small>' : 'Loading the calendar…'}</div>`;
@@ -1065,7 +1135,7 @@ function renderMain() {
   if (!S.as) h += `<details class="sent"${S.openLog ? ' open' : ''}><summary>Sent today: ${sentToday.length} ✓</summary>${sentToday.length ? sentToday.map(l => `<div>${esc(clock(l.t))} - ${esc(l.d)}</div>`).join('') : '<div>Nothing sent yet today.</div>'}</details>`;
   h += `<button class="bigt" data-a="bigtext">Aa Large text: ${S.bigText ? 'On' : 'Off'}</button>`;
   h += `<p class="ver">AGM Crew App ${VERSION}${navigator.standalone || matchMedia('(display-mode: standalone)').matches ? '' : ' - open it from the home-screen icon, not the browser'}</p>`;
-  m.innerHTML = h;
+  m.innerHTML = h; bindFiles(m); snapX();
 }
 function render() { renderHead(); renderBar(); renderMain(); }
 
@@ -1254,7 +1324,7 @@ function closeHtml(s) {
   if (P0.result === 'Partly' || P0.result === 'Not done') {
     h += `<label class="lb">Why</label><div class="pick">${pickBtns(S.meta.reasons, s.why, 'why')}</div>
       <label class="lb">Return trip needs</label><div class="pick">${pickBtns(S.meta.needs, s.needs, 'needs')}</div>
-      <label class="lb">About how long</label><div class="step"><button class="alt" data-a="hrs" data-v="-0.5">−</button><span class="v">${s.hours} hr${s.hours === 1 ? '' : 's'}</span><button class="alt" data-a="hrs" data-v="0.5">+</button></div>
+      <label class="lb">About how long</label><div class="step"><button class="alt" data-a="hrs" data-v="-1">−</button><span class="v">${esc(hrsLabel(s.hours))}</span><button class="alt" data-a="hrs" data-v="1">+</button></div>
       <label class="lb">How many men</label><div class="step"><button class="alt" data-a="men" data-v="-1">−</button><span class="v">${s.men}</span><button class="alt" data-a="men" data-v="1">+</button></div>`;
   }
   if (P0.result === 'Done' && P0.kind !== 'Measure' && !s.photos) {   // a nudge, never forced (Colby 12/7)
@@ -1290,6 +1360,7 @@ function nextHtml(s) {
   return h + `<div class="actions"><button class="alt" data-a="back">Back to the list</button><button class="alt" data-a="open" data-ev="${esc(nx.id)}">Open stop ${nx.stop}</button></div>`;
 }
 function renderSheet() {
+  if (picking() && S.sheet) { S.dirtySheet = true; return; }
   const s = S.sheet, el = $('#sheet');
   if (!s) { el.hidden = true; el.innerHTML = ''; return; }
   let h = '';
@@ -1324,10 +1395,11 @@ function renderSheet() {
       <div class="actions"><button class="alt" data-a="cancel">Cancel</button></div>`;
   }
   const keep = el.querySelector('.pane'), top = keep ? keep.scrollTop : 0, same = el.dataset.t === s.type && !el.hidden;
-  el.innerHTML = '<div class="pane' + (s.type === 'gallery' || s.type === 'nearby' ? ' full' : '') + '" role="dialog">' + h + '</div>';
+  el.innerHTML = '<div class="pane' + (s.type === 'gallery' || s.type === 'nearby' ? ' full' : '') + '" role="dialog">' + (s.type === 'gallery' || s.type === 'nearby' ? '' : undoLine(true)) + h + '</div>';
   el.dataset.t = s.type;
   if (same) el.querySelector('.pane').scrollTop = top;   // a re-draw keeps the place in a long sheet
   el.hidden = false;
+  bindFiles(el); snapX();
 }
 function openJob(id) {
   if (!S.open) { S.listY = window.scrollY || 0; try { history.pushState({ job: id }, ''); } catch (e) { /* fine */ } }
@@ -1412,7 +1484,10 @@ async function onTap(a, v, evId, el) {
     case 'creason': s.reason = v; return renderSheet();
     case 'cnext': s.next = v; return renderSheet();
     case 'why': case 'needs': { const L = s[a]; const i = L.indexOf(v); if (i >= 0) L.splice(i, 1); else L.push(v); return renderSheet(); }
-    case 'hrs': s.hours = Math.min(10, Math.max(0.5, s.hours + Number(v))); return renderSheet();
+    case 'hrs': {   // 30 min, 45 min, 1 hr, then half hours (Colby 12/9)
+      let i = HRS.indexOf(s.hours); if (i < 0) i = HRS.findIndex(x => x >= s.hours); if (i < 0) i = HRS.length - 1;
+      s.hours = HRS[Math.min(HRS.length - 1, Math.max(0, i + Number(v)))]; return renderSheet();
+    }
     case 'men': s.men = Math.min(6, Math.max(1, s.men + Number(v))); return renderSheet();
     case 'sendclose': {
       const P0 = PICKS[s.pick];
@@ -1517,19 +1592,17 @@ document.addEventListener('toggle', e => {
 }, true);
 document.addEventListener('change', e => {
   if (e.target.id === 'dayIn') { S.open = null; goDay(e.target.value); return; }
-  const sc = e.target.closest('input[type=file][data-scan]');
-  if (sc) {
-    const f = (sc.files || [])[0]; sc.value = '';
-    if (f && S.sheet && S.sheet.type === 'scan') scanShot(S.sheet, f).catch(err => toast('Problem with the scan: ' + (err.message || err)));
-    return;
-  }
-  const inp = e.target.closest('input[type=file][data-ev]');
-  if (!inp) return;
-  const ev = evById(inp.dataset.ev);
-  const files = Array.from(inp.files || []);
-  inp.value = '';
-  if (ev && files.length) addPhotos(ev, files).catch(err => toast('Problem with photos: ' + (err.message || err)));
+  // photo, camera and scan buttons hand over their files themselves (bindFiles - v2.1)
 });
+// v2.1: a tap on a camera / photo button holds every redraw until the photos are in; any other tap ends the hold.
+document.addEventListener('click', e => {
+  const t = e.target;
+  const lab = t && t.closest && t.closest('label');
+  if ((t && t.matches && t.matches('input[type=file]')) || (lab && lab.querySelector('input[type=file]'))) startPick();
+  else if (S.picking) endPick();
+}, true);
+document.addEventListener('cancel', e => { if (e.target && e.target.matches && e.target.matches('input[type=file]')) endPick(); }, true);   // closed the picker with nothing picked
+window.addEventListener('scroll', snapX, { passive: true });
 
 // Swipe left / right on a full-size photo = Next / Prev (Colby 12/7); the buttons stay.
 let swipe0 = null;
@@ -1548,6 +1621,9 @@ document.addEventListener('touchend', e => {
 // Pick up where it left off whenever the app comes back.
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
+  snapX();
+  // back from the camera / photos: give the phone a moment to hand over the photos, then end the hold if none came
+  if (S.picking) { const at = S.picking; setTimeout(() => { if (S.picking === at) endPick(); }, 4000); }
   pump();
   const t = today();
   if (S.lastToday && S.lastToday !== t && S.day === S.lastToday) { S.lastToday = t; goDay(t); return; }   // the app sat open overnight

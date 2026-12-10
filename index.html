@@ -155,10 +155,13 @@
   .typed input { flex:1; }
   .typed button { flex:0 0 auto; }
   .prog { font-size:14px; color:var(--warn); font-weight:600; margin-top:10px; min-height:18px; }
-  #toast { position:fixed; left:12px; right:12px; bottom:calc(env(safe-area-inset-bottom) + 14px); background:#1d2430; color:#fff; border-radius:12px; padding:12px 14px; font-size:15px; z-index:30; text-align:center; }
+  /* v2.1 (Colby 12/9): messages at the top, small, and taps go straight through - never over a button */
+  #toast { position:fixed; left:50%; transform:translateX(-50%); top:calc(env(safe-area-inset-top) + 6px); max-width:88vw; background:rgba(29,36,48,.92); color:#fff; border-radius:20px; padding:7px 14px; font-size:14px; z-index:30; text-align:center; pointer-events:none; box-shadow:0 2px 8px rgba(0,0,0,.25); }
   #toast[hidden] { display:none; }
   /* v2.0 (Colby 12/7) - no side-to-side drag: the page scrolls up and down only; pinch-zoom stays */
   html, body { overflow-x:hidden; max-width:100%; overscroll-behavior-x:none; }
+  html, body { overflow-x:clip; }   /* v2.1 (Colby 12/9): the page can't be pushed sideways at all (phones that don't know "clip" keep "hidden") */
+  label.btn { position:relative; overflow:hidden; }   /* the hidden file box stays inside its button */
   body { touch-action:pan-y pinch-zoom; }
   main, .pane { overflow-wrap:anywhere; }
   .crop, .crop * { touch-action:none; }
@@ -215,7 +218,10 @@
   .here button { flex:1; background:var(--ok); font-size:16px; }
   .here button.x { flex:0 0 46px; background:#e3e7ee; color:#3b4656; }
   /* Undo in the message at the bottom */
-  #toast button.undo { background:#fff; color:#1d2430; padding:6px 14px; margin-left:10px; font-size:15px; }
+  /* v2.1 Undo: on the Time in / Time out button, or a line at the top of the screen (Colby 12/9) */
+  .undoline { display:flex; align-items:center; justify-content:space-between; gap:10px; background:#e3f4ea; color:#1d5b36; border:1px solid #bfe3cc; border-radius:11px; padding:6px 6px 6px 12px; margin:0 0 10px; font-size:15px; font-weight:600; }
+  .undoline button { flex:0 0 auto; background:#fff; color:#1d5b36; border:2px solid #8cc5a2; padding:7px 16px; font-size:15px; }
+  button.set.undo { background:#fff6e0; color:#7a5200; border:2px solid #e2b866; }
   /* Large text (Colby 12/7) */
   button.link.danger { color:var(--bad); display:block; margin-top:12px; }
   button.bigt { display:block; margin:16px auto 0; background:#fff; color:var(--blue); border:2px solid var(--blue); padding:8px 16px; }
@@ -241,7 +247,7 @@
 <main id="main"></main>
 <div id="sheet" hidden></div>
 <div id="toast" hidden></div>
-<script src="job.js?v=2.0.1"></script>
-<script src="app.js?v=2.0.1"></script>
+<script src="job.js?v=2.1"></script>
+<script src="app.js?v=2.1"></script>
 </body>
 </html>
