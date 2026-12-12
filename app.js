@@ -1,9 +1,9 @@
-// AGM Crew App v2.1 (12/9/2026) - the phone page. v2.0 12/7/2026, v1.0 12/5/2026.
+// AGM Crew App v2.2 (12/12/2026) - the phone page. v2.1 12/9/2026, v2.0 12/7/2026, v1.0 12/5/2026.
 // Every tap is saved on the phone first and sent in the background. Anything not sent yet is
 // finished the next time the app is opened. An item leaves the phone only after Google confirms it.
 'use strict';
 
-const VERSION = '2.1';
+const VERSION = '2.2';
 const DOCS = ['Measure sheet', 'Road copy', 'Other'];   // what a scan is (v2.0 - replaces the paperwork photo buttons)
 const UNDO_MS = window.__agmUndo || 5000;   // Undo window: a tap waits this long on the phone before it is sent (Colby 12/7)
 const P = new URLSearchParams(location.search);
@@ -270,7 +270,7 @@ async function undo(id) {
   const it = all.find(i => i.id === id);
   const u = (S.undos || []).find(x => x.id === id);
   S.undos = (S.undos || []).filter(x => x.id !== id);
-  if (!it) { toast('Already sent - use Change to fix it'); render(); return; }
+  if (!it || it.left || flying.has(id)) { toast('Already sent - use Change to fix it'); render(); return; }   // v2.2: sent when he left the app
   await qDel(id);
   // a Time out or close-out taken back: the "Close out now?" / "Next stop" screen that followed it goes too
   if (S.sheet && u && S.sheet.evId === u.evId && /^(askclose|next)$/.test(S.sheet.type)) closeSheet();
@@ -741,14 +741,16 @@ async function logSent(it) {
   await kvSet('log', S.log);
 }
 
+/** What Google gets for each waiting tap (the phone's own bookkeeping stays on the phone). */
+const opItems = ops => ops.map(o => { const c = Object.assign({}, o); delete c.tries; delete c.next; delete c.err; delete c.type; delete c.left; return c; });
 async function sendOps() {
   const all = await qAll();
   const busy = new Set(all.filter(i => i.type === 'photo').map(i => i.day + '|' + i.eventId));
-  const ops = all.filter(i => i.type === 'op' && (i.next || 0) <= Date.now() && !(i.kind === 'room' && busy.has(i.day + '|' + i.eventId)))
+  const ops = all.filter(i => i.type === 'op' && !flying.has(i.id) && (i.next || 0) <= Date.now() && !(i.kind === 'room' && busy.has(i.day + '|' + i.eventId)))
     .sort((a, b) => (a.tapped < b.tapped ? -1 : 1)).slice(0, 25);
   if (!ops.length) return;
   try {
-    const j = await api('save', { items: ops.map(o => { const c = Object.assign({}, o); delete c.tries; delete c.next; delete c.err; delete c.type; return c; }) });
+    const j = await api('save', { items: opItems(ops) });
     for (const id of j.saved || []) { const it = ops.find(o => o.id === id); await qDel(id); if (it) { await confirmItem(it); await logSent(it); } }
     for (const f of j.failed || []) { const it = ops.find(o => o.id === f.id); if (it) { backoff(it, f.error, 'saving'); await qPut(it); } }
     if (!(j.failed || []).length) S.lastErr = '';
@@ -756,6 +758,53 @@ async function sendOps() {
   } catch (e) {
     for (const it of ops) { backoff(it, e, 'saving'); await qPut(it); }
   }
+}
+
+/* ---------- leaving the app (v2.2, Colby 12/12): send what is waiting at once ----------
+   A tap waits UNDO_MS on the phone for Undo, but a phone stops a page once it is in the background, so a man
+   who taps Time out and goes straight to a call left the time on his phone until he opened the app again.
+   Leaving the app now ends the Undo wait: every waiting time / close-out / note goes at once, as a send the
+   phone lets finish after the page is hidden (keepalive - small items only, 64 KB in flight at most).
+   Photos and scans are too big for that: they go while the app is open, as before. Each item keeps its own
+   ID and Google skips one it already has, so a second send on reopen does no harm. */
+const KEEPALIVE_MAX = 60000;   // bytes; the phone's limit for sends that outlive the page is 64 KB in all
+const flying = new Set();      // items sent on the way out, not answered yet
+let flyingBytes = 0;
+const opBody = ops => JSON.stringify({ items: opItems(ops), a: 'save', k: KEY });
+const byteLen = s => new Blob([s]).size;
+function sendOnLeave() {
+  if (!KEY || !DEPLOY || S.as) return;
+  if (S.picking) return;   // the camera / photo picker is part of the app - he has not left
+  const busy = new Set(S.q.filter(i => i.type === 'photo').map(i => i.day + '|' + i.eventId));
+  const ops = S.q.filter(i => i.type === 'op' && !flying.has(i.id) && !(i.kind === 'room' && busy.has(i.day + '|' + i.eventId)))
+    .sort((a, b) => (a.tapped < b.tapped ? -1 : 1));
+  // He has moved on: nothing to undo any more, and nothing waits for an Undo (what doesn't fit goes on reopen at once).
+  (S.undos || []).map(u => u.id).forEach(id => expireUndo(id));
+  S.undos = [];
+  for (const it of ops) if (!it.left) { it.left = true; if ((it.next || 0) > Date.now() && !it.tries) it.next = 0; qPut(it).catch(() => {}); }
+  const batch = [];
+  for (const it of ops) {
+    if (byteLen(opBody(batch.concat(it))) + flyingBytes > KEEPALIVE_MAX) break;   // the rest go on reopen, as before
+    batch.push(it);
+  }
+  if (!batch.length) return;
+  const body = opBody(batch), bytes = byteLen(body);
+  for (const it of batch) flying.add(it.id);
+  flyingBytes += bytes;
+  let p;
+  try { p = fetch(API, { method: 'POST', body, redirect: 'follow', keepalive: true }); } catch (e) { p = Promise.reject(e); }
+  p.then(r => r.json())
+    .then(async j => {
+      if (!j || !j.ok) throw new Error((j && j.error) || 'Google said no');
+      for (const id of j.saved || []) { const it = batch.find(o => o.id === id); await qDel(id); if (it) { await confirmItem(it); await logSent(it); } }
+      // a failed item stays on the phone; the usual sender retries it
+    })
+    .catch(() => { /* still on the phone - sent when the app is open again */ })
+    .finally(() => {
+      batch.forEach(it => flying.delete(it.id));
+      flyingBytes = Math.max(0, flyingBytes - bytes);
+      refreshQ().then(() => render()).catch(() => {});
+    });
 }
 
 async function getLinks() {
@@ -1618,8 +1667,10 @@ document.addEventListener('touchend', e => {
   if (b && !b.disabled) b.click();
 }, { passive: true });
 
+// Leaving the app (another app, the home screen, the phone locked): send what is waiting now (v2.2).
 // Pick up where it left off whenever the app comes back.
 document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { sendOnLeave(); return; }
   if (document.visibilityState !== 'visible') return;
   snapX();
   // back from the camera / photos: give the phone a moment to hand over the photos, then end the hold if none came
@@ -1633,6 +1684,7 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('online', () => { renderBar(); loadDay(S.day); pump(); });
 window.addEventListener('offline', () => renderBar());
 window.addEventListener('pageshow', () => pump());
+window.addEventListener('pagehide', () => sendOnLeave());   // the app closed or swiped away (v2.2)
 setInterval(() => { if (document.visibilityState === 'visible' && !S.loading && Date.now() - S.at > 110000) loadDay(S.day); }, 30000);
 setInterval(() => checkHere(), 30000);
 
