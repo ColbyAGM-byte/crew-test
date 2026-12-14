@@ -1,9 +1,9 @@
-// AGM Crew App v2.2 (12/12/2026) - the phone page. v2.1 12/9/2026, v2.0 12/7/2026, v1.0 12/5/2026.
+// AGM Crew App v2.3 (12/14/2026) - the phone page. v2.2 12/12/2026, v2.1 12/9/2026, v2.0 12/7/2026, v1.0 12/5/2026.
 // Every tap is saved on the phone first and sent in the background. Anything not sent yet is
 // finished the next time the app is opened. An item leaves the phone only after Google confirms it.
 'use strict';
 
-const VERSION = '2.2';
+const VERSION = '2.3';
 const DOCS = ['Measure sheet', 'Road copy', 'Other'];   // what a scan is (v2.0 - replaces the paperwork photo buttons)
 const UNDO_MS = window.__agmUndo || 5000;   // Undo window: a tap waits this long on the phone before it is sent (Colby 12/7)
 const P = new URLSearchParams(location.search);
@@ -1229,7 +1229,7 @@ async function loadBig(s, i) {
     if (!t || !t.data) return;
     S.big.set(f.id, t.data);
     while (S.big.size > 10) S.big.delete(S.big.keys().next().value);   // keep the phone's memory small
-    if (S.sheet === s && s.view === i) { const im = $('#gbig'); if (im) im.src = t.data; }
+    if (S.sheet === s && s.view === i) { const im = $('#gbig'); if (im) im.src = t.data; zoomSrc(s); }
   } catch (e) { /* the small picture stays */ }
 }
 function galleryHtml(s) {
@@ -1238,7 +1238,7 @@ function galleryHtml(s) {
   if (!s.files.length) return h + '<div class="msg">No photos in this job\'s folder yet.</div>';
   if (s.view != null) {
     const f = s.files[s.view];
-    return h + `<div class="gv"><img id="gbig" alt="" src="${S.big.get(f.id) || S.thumbs.get(f.id) || ''}"></div>
+    return h + `<div class="gv" data-a="gzoom"><img id="gbig" alt="" src="${S.big.get(f.id) || S.thumbs.get(f.id) || ''}"><span class="gzh">Tap to zoom</span></div>
       <div class="gname">${esc(f.where || 'Job folder')} · ${esc(f.name)}${f.pdf ? ' (scan, first page)' : ''} - ${s.view + 1} of ${s.files.length}</div>
       <div class="actions"><button class="alt" data-a="gprev" ${s.view ? '' : 'disabled'}>‹ Prev</button><button class="alt" data-a="gback">All photos</button><button class="alt" data-a="gnext" ${s.view < s.files.length - 1 ? '' : 'disabled'}>Next ›</button></div>`;
   }
@@ -1250,6 +1250,127 @@ function galleryHtml(s) {
   });
   return h + `<div class="meta">${plural(s.files.length, 'photo')} · tap one to see it full size</div>` + grid + '</div>';
 }
+
+/* ---------- full-screen photo zoom (v2.3, Colby 12/14: pinching the photo zoomed the whole page and the sheet broke up)
+   Tap the photo: it opens on its own black screen. Pinch or double-tap to zoom, drag to look around,
+   swipe left / right (not zoomed) for the next photo. Only the photo zooms - the page never does. ---------- */
+const Z = { on: false, s: 1, x: 0, y: 0, pts: new Map(), pinch: null, drag: null, tap: 0, swipe: null, down: null, multi: false };
+function zoomEl() {
+  let el = $('#zv');
+  if (!el) {
+    el = document.createElement('div'); el.id = 'zv'; el.hidden = true;
+    el.innerHTML = '<div class="zbar"><button class="alt" data-a="zclose">Close</button><span id="zn"></span></div><div class="zbox"><img id="zimg" alt="" draggable="false"></div>' +
+      '<div class="zbar zbot"><button class="alt" data-a="zprev">‹ Prev</button><span class="zh">Pinch or double-tap to zoom</span><button class="alt" data-a="znext">Next ›</button></div>';
+    document.body.appendChild(el);
+    const box = el.querySelector('.zbox');
+    box.addEventListener('pointerdown', zDown); box.addEventListener('pointermove', zMove);
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => box.addEventListener(t, zUp));
+    el.querySelector('#zimg').addEventListener('load', () => zReset());
+  }
+  return el;
+}
+function zoomOpen(s) {
+  if (!s || s.view == null) return;
+  Z.on = true; Z.s = 1; Z.x = 0; Z.y = 0; Z.pts.clear(); Z.pinch = Z.drag = Z.swipe = null;
+  zoomEl().hidden = false; document.documentElement.classList.add('zooming');
+  zoomSrc(s);
+}
+function zoomClose() {
+  if (!Z.on) return;
+  Z.on = false; const el = $('#zv'); if (el) el.hidden = true;
+  document.documentElement.classList.remove('zooming');
+}
+function zoomSrc(s) {
+  if (!Z.on || !s || s.view == null) return;
+  const f = s.files[s.view], im = $('#zimg'), src = S.big.get(f.id) || S.thumbs.get(f.id) || '';
+  if (im.getAttribute('src') !== src) { im.setAttribute('src', src); if (!src) zReset(); }
+  $('#zn').textContent = (s.view + 1) + ' of ' + s.files.length;
+  $('#zv [data-a="zprev"]').disabled = !s.view;
+  $('#zv [data-a="znext"]').disabled = s.view >= s.files.length - 1;
+}
+function zoomStep(d) {
+  const s = S.sheet; if (!s || s.type !== 'gallery' || s.view == null) return;
+  const n = Math.min(s.files.length - 1, Math.max(0, s.view + d)); if (n === s.view) return;
+  s.view = n; renderSheet(); zReset(); zoomSrc(s); loadBig(s, n); if (d > 0) loadBig(s, n + 1);
+}
+/** the picture's own size on the screen at zoom 1 (it is fitted inside the box) */
+function zFit() {
+  const box = $('#zv .zbox'), im = $('#zimg'), W = box.clientWidth, H = box.clientHeight;
+  const nw = im.naturalWidth || W, nh = im.naturalHeight || H, k = Math.min(W / nw, H / nh);
+  return { W, H, cw: nw * k, ch: nh * k };
+}
+function zApply() {
+  const { W, H, cw, ch } = zFit(), s = Z.s;
+  // keep the picture on the screen: centred while it is smaller than the screen, edges never pulled past the sides
+  const ox = (W - cw) / 2, oy = (H - ch) / 2;
+  if (cw * s <= W) Z.x = W / 2 - (ox + cw / 2) * s; else Z.x = Math.min(-ox * s, Math.max(W - (ox + cw) * s, Z.x));
+  if (ch * s <= H) Z.y = H / 2 - (oy + ch / 2) * s; else Z.y = Math.min(-oy * s, Math.max(H - (oy + ch) * s, Z.y));
+  $('#zimg').style.transform = `translate(${Z.x}px,${Z.y}px) scale(${s})`;
+}
+function zReset() { Z.s = 1; Z.x = 0; Z.y = 0; if (Z.on) zApply(); }
+/** zoom to `ns`, keeping the point (px, py) on the box under the fingers */
+function zZoomAt(ns, px, py, s0, x0, y0) {
+  ns = Math.min(6, Math.max(1, ns));
+  Z.x = px - (px - x0) * (ns / s0); Z.y = py - (py - y0) * (ns / s0); Z.s = ns; zApply();
+}
+const zPt = e => { const r = $('#zv .zbox').getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+function zPinchStart() {
+  const [a, b] = [...Z.pts.values()];
+  Z.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, s: Z.s, x: Z.x, y: Z.y };
+  Z.drag = Z.swipe = null;
+}
+function zDown(e) {
+  e.preventDefault();
+  try { e.currentTarget.setPointerCapture(e.pointerId); } catch (er) { /* fine */ }
+  Z.pts.set(e.pointerId, zPt(e));
+  if (Z.pts.size >= 2) { Z.multi = true; Z.tap = 0; return zPinchStart(); }
+  if (Z.pts.size === 1) {
+    const p = zPt(e);
+    Z.down = { x: p.x, y: p.y, t: Date.now() };
+    Z.drag = { px: p.x, py: p.y, x: Z.x, y: Z.y };
+    Z.swipe = Z.s === 1 ? { x: p.x, y: p.y, t: Date.now() } : null;
+  }
+}
+function zMove(e) {
+  if (!Z.pts.has(e.pointerId)) return;
+  e.preventDefault();
+  Z.pts.set(e.pointerId, zPt(e));
+  if (Z.pinch && Z.pts.size >= 2) {
+    const [a, b] = [...Z.pts.values()], P0 = Z.pinch;
+    const d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    zZoomAt(P0.s * d / P0.d, P0.mx, P0.my, P0.s, P0.x, P0.y);
+    Z.x += mx - P0.mx; Z.y += my - P0.my; zApply();   // two fingers moving together also move the picture
+  } else if (Z.drag && Z.s > 1) {
+    const p = zPt(e); Z.x = Z.drag.x + p.x - Z.drag.px; Z.y = Z.drag.y + p.y - Z.drag.py; zApply();
+  }
+}
+function zUp(e) {
+  if (!Z.pts.has(e.pointerId)) return;
+  const p = zPt(e); Z.pts.delete(e.pointerId);
+  if (Z.pinch) {
+    if (Z.pts.size < 2) Z.pinch = null;
+    if (Z.pts.size === 1) { const q = [...Z.pts.values()][0]; Z.drag = { px: q.x, py: q.y, x: Z.x, y: Z.y }; }
+  }
+  if (Z.pts.size) return;
+  const sw = Z.swipe, dn = Z.down, multi = Z.multi; Z.swipe = Z.drag = Z.down = null; Z.multi = false;
+  // only a quick, still, one-finger touch counts as a tap; anything after a pinch or a drag does not
+  if (e.type !== 'pointerup' || multi || !dn) { Z.tap = 0; return; }
+  if (sw) {
+    const dx = p.x - sw.x, dy = p.y - sw.y;
+    if (Math.abs(dx) >= 50 && Math.abs(dx) >= Math.abs(dy) * 1.5 && Date.now() - sw.t < 800) { Z.tap = 0; return zoomStep(dx < 0 ? 1 : -1); }
+  }
+  if (Math.abs(p.x - dn.x) > 10 || Math.abs(p.y - dn.y) > 10 || Date.now() - dn.t > 400) { Z.tap = 0; return; }
+  // double-tap: zoom in to 2.5x on that spot, or back out
+  const now = Date.now();
+  if (Z.tap && now - Z.tap < 350) { Z.tap = 0; if (Z.s > 1) zReset(); else zZoomAt(2.5, p.x, p.y, Z.s, Z.x, Z.y); }
+  else Z.tap = now;
+}
+// iPhone: stop the page itself from zooming while the photo is open (and when a pinch starts on the small photo)
+document.addEventListener('gesturestart', e => { if (Z.on || (e.target.closest && e.target.closest('.gv'))) e.preventDefault(); });
+document.addEventListener('touchstart', e => {
+  if (e.touches.length === 2 && !Z.on && e.target.closest && e.target.closest('.gv') && S.sheet && S.sheet.type === 'gallery') { e.preventDefault(); zoomOpen(S.sheet); }
+}, { passive: false });
+window.addEventListener('resize', () => { if (Z.on) zApply(); });
 
 /* ---------- Nearby measures (owner - Colby 12/5: who to call when running early) ---------- */
 function miles(a, b) {
@@ -1336,6 +1457,7 @@ function nearbyHtml(s) {
 /* ---------- the pop-up sheets ---------- */
 function openSheet(s) { S.sheet = s; renderSheet(); }
 function closeSheet() {
+  zoomClose();
   S.sheet = null; $('#sheet').hidden = true; $('#sheet').innerHTML = '';
 }
 function pickBtns(list, chosen, act) {
@@ -1597,6 +1719,9 @@ async function onTap(a, v, evId, el) {
     case 'roomlater': if (ev) openSheet({ type: 'room', evId: ev.id, title: ev.title, later: true }); return;
     case 'gallery': if (ev) return openGallery(ev); return;
     case 'gview': s.view = Number(v); renderSheet(); return loadBig(s, s.view);
+    case 'gzoom': return zoomOpen(s);
+    case 'zclose': return zoomClose();
+    case 'zprev': case 'znext': return zoomStep(a === 'znext' ? 1 : -1);
     case 'gprev': case 'gnext': {
       s.view = Math.min(s.files.length - 1, Math.max(0, s.view + (a === 'gnext' ? 1 : -1)));
       renderSheet(); loadBig(s, s.view); if (a === 'gnext') loadBig(s, s.view + 1); return;
