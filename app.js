@@ -1,9 +1,9 @@
-// AGM Crew App v2.3.1 (12/15/2026) - the phone page. v2.3 12/14/2026, v2.2 12/12/2026, v2.1 12/9/2026, v2.0 12/7/2026, v1.0 12/5/2026.
+// AGM Crew App v2.4 (12/15/2026) - the phone page. v2.3.1 12/15/2026, v2.3 12/14/2026, v2.2 12/12/2026, v2.1 12/9/2026, v2.0 12/7/2026, v1.0 12/5/2026.
 // Every tap is saved on the phone first and sent in the background. Anything not sent yet is
 // finished the next time the app is opened. An item leaves the phone only after Google confirms it.
 'use strict';
 
-const VERSION = '2.3.1';
+const VERSION = '2.4';
 const DOCS = ['Measure sheet', 'Road copy', 'Other'];   // what a scan is (v2.0 - replaces the paperwork photo buttons)
 const UNDO_MS = window.__agmUndo || 5000;   // Undo window: a tap waits this long on the phone before it is sent (Colby 12/7)
 const P = new URLSearchParams(location.search);
@@ -987,9 +987,26 @@ function jobBody(ev) {
   const realMats = J.materials.filter(m => !/^materials?:\s*none\.?$/i.test(m));
   if (J.est) h += `<div class="meta">${esc(J.est)}</div>`;
   h += photosBtn;
+  if (J.access.length || J.callAhead.length) {
+    h += '<div class="access">';
+    if (J.access.length) h += `<div class="alabel">Access</div>${J.access.map(a => `<div>${withCalls(a)}</div>`).join('')}`;
+    if (J.callAhead.length) h += `<div class="alabel">Call ahead</div>${J.callAhead.map(a => `<div>${withCalls(a)}</div>`).join('')}`;
+    h += '</div>';
+  }
+  if (realMats.length) h += fold(ev.id + ':mats', 'Materials and orders (' + realMats.length + ')', realMats.map(x => `<div class="detail">${esc(x)}</div>`).join(''));
+  const shown = typeof crewLines === 'function' ? crewLines(lines) : lines;   // OFFICE: lines never shown (CA2)
+  h += fold(ev.id + ':all', 'All job details', `<div class="lines">${shown.map(l => '<div>' + withCalls(l) + '</div>').join('')}</div>`);
+  return h + '</div>';
+}
+/** v2.4 (Colby 12/15): the customer contact sits right under the address, near the top, for a quick call. */
+function contactBox(ev) {
+  let J;
+  try { J = typeof parseJob === 'function' ? parseJob(ev.lines || [], { callAhead: ev.callAhead || [] }) : null; } catch (e) { J = null; }
+  if (!J || (!J.type && !J.main)) return '';   // not in the usual shape: the lines show it as written
+  let h = '';
   if (J.main) {
     const m = J.main;
-    h += `<div class="contact"><div class="clabel">Contact</div><div class="cname">${esc(m.name)}${m.org ? ` <span class="corg">${esc(m.org)}</span>` : ''}${m.label && !m.phones.length ? ` <span class="corg">(${esc(m.label)})</span>` : ''}${m.tagged && m.note && m.phones.length ? ` <span class="corg">(${esc(m.note)})</span>` : ''}</div>`;
+    h += `<div class="contact ctop"><div class="clabel">Contact</div><div class="cname">${esc(m.name)}${m.org ? ` <span class="corg">${esc(m.org)}</span>` : ''}${m.label && !m.phones.length ? ` <span class="corg">(${esc(m.label)})</span>` : ''}${m.tagged && m.note && m.phones.length ? ` <span class="corg">(${esc(m.note)})</span>` : ''}</div>`;
     if (m.phones.length) h += `<div class="cphones">${m.phones.map(callLink).join('<span class="sep">·</span>')}</div>`;
     else if (m.note) h += `<div class="meta">${esc(m.note)}</div>`;
     if (J.others.length) {
@@ -1001,16 +1018,7 @@ function jobBody(ev) {
     }
     h += '</div>';
   }
-  if (J.access.length || J.callAhead.length) {
-    h += '<div class="access">';
-    if (J.access.length) h += `<div class="alabel">Access</div>${J.access.map(a => `<div>${withCalls(a)}</div>`).join('')}`;
-    if (J.callAhead.length) h += `<div class="alabel">Call ahead</div>${J.callAhead.map(a => `<div>${withCalls(a)}</div>`).join('')}`;
-    h += '</div>';
-  }
-  if (realMats.length) h += fold(ev.id + ':mats', 'Materials and orders (' + realMats.length + ')', realMats.map(x => `<div class="detail">${esc(x)}</div>`).join(''));
-  const shown = typeof crewLines === 'function' ? crewLines(lines) : lines;   // OFFICE: lines never shown (CA2)
-  h += fold(ev.id + ':all', 'All job details', `<div class="lines">${shown.map(l => '<div>' + withCalls(l) + '</div>').join('')}</div>`);
-  return h + '</div>';
+  return h;
 }
 function unitBadge(ev) {
   let u = null;
@@ -1101,6 +1109,7 @@ function card(ev, isToday, isPast) {
   return `<div class="card${c ? ' closed' : needs ? ' needs' : ''}" id="c-${esc(ev.id)}">
     <div class="top"><span class="stop">${ev.stop}</span><div><div class="when">${esc(t12(ev.start))}${ev.end ? ' – ' + esc(t12(ev.end)) : ''}</div><h2>${esc(ev.title)}</h2>${unitBadge(ev)}</div></div>
     ${ev.where ? `<a class="where" data-map="${esc(ev.where)}" href="${esc(mapsLink(ev.where))}" target="_blank" rel="noopener">📍 ${esc(ev.where)}</a>` : ''}
+    ${contactBox(ev)}
     ${crewNotesBox(ev)}
     ${p.tray && !S.as ? `<button class="traynote" data-a="tray" data-ev="${esc(ev.id)}">📤 ${plural(p.tray, 'photo')} not sent yet - tap to finish and Send</button>` : ''}
     ${chips.length ? `<div class="chips">${chips.join('')}</div>` : ''}
