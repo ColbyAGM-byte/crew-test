@@ -1,9 +1,9 @@
-// AGM Crew App v2.3 (12/14/2026) - the phone page. v2.2 12/12/2026, v2.1 12/9/2026, v2.0 12/7/2026, v1.0 12/5/2026.
+// AGM Crew App v2.3.1 (12/15/2026) - the phone page. v2.3 12/14/2026, v2.2 12/12/2026, v2.1 12/9/2026, v2.0 12/7/2026, v1.0 12/5/2026.
 // Every tap is saved on the phone first and sent in the background. Anything not sent yet is
 // finished the next time the app is opened. An item leaves the phone only after Google confirms it.
 'use strict';
 
-const VERSION = '2.3';
+const VERSION = '2.3.1';
 const DOCS = ['Measure sheet', 'Road copy', 'Other'];   // what a scan is (v2.0 - replaces the paperwork photo buttons)
 const UNDO_MS = window.__agmUndo || 5000;   // Undo window: a tap waits this long on the phone before it is sent (Colby 12/7)
 const P = new URLSearchParams(location.search);
@@ -153,7 +153,15 @@ async function loadDay(day, prefetch) {
   if (!prefetch) { S.loading = true; renderHead(); }
   try {
     const j = await api('day', as ? { date: day, as } : Object.assign({ date: day }, phoneState()), 20000);
-    S.meta = { user: j.user, owner: j.owner, minDay: j.minDay, maxDay: j.maxDay, rooms: j.rooms || [], reasons: j.reasons || [], needs: j.needs || [], crews: j.crews || [] };
+    // v2.3.1 (Colby 12/15): an answer with no day or no job list is never used - it blanked the day and
+    // every tap then failed ("v.events.find"). The phone keeps what it had and asks again.
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(j.day || '') || !Array.isArray(j.events)) {
+      S.odd = { at: Date.now(), keys: Object.keys(j).slice(0, 8).join(', ') };
+      kvSet('odd', S.odd);
+      const e = new Error('Google sent an incomplete answer'); e.odd = true; throw e;
+    }
+    S.oddTries = 0;
+    S.meta ={ user: j.user, owner: j.owner, minDay: j.minDay, maxDay: j.maxDay, rooms: j.rooms || [], reasons: j.reasons || [], needs: j.needs || [], crews: j.crews || [] };
     await kvSet('meta', S.meta);
     await kvSet(dk(j.day, as), { data: j, at: Date.now() });
     if (S.as === as) {
@@ -167,7 +175,9 @@ async function loadDay(day, prefetch) {
   } catch (e) {
     const msg = String(e.message || e);
     if (as && /crew tab is turned off/i.test(msg) && S.as === as) { S.as = ''; S.vw = null; toast(msg); S.loading = false; return goDay(S.day); }
-    if (!prefetch && S.as === as) S.err = msg;
+    if (e && e.odd) {   // quietly ask again (twice at most), still showing the calendar it had
+      if (!prefetch && S.as === as && (S.oddTries = (S.oddTries || 0) + 1) <= 2) setTimeout(() => { if (!S.loading) loadDay(S.day); }, 4000);
+    } else if (!prefetch && S.as === as) S.err = msg;
   }
   if (!prefetch && seq === loadSeq) S.loading = false;
   render();
@@ -240,7 +250,7 @@ async function confirmItem(it) {
   if (c) { applyItem(c.data, it, false); await kvSet('day:' + it.day, c); if (it.day === S.day) S.data = c.data; }
 }
 function view() {
-  if (!S.data) return null;
+  if (!S.data || !Array.isArray(S.data.events)) return null;   // v2.3.1: never a day without its job list
   const v = JSON.parse(JSON.stringify(S.data));
   if (S.as) return v;   // a crew tab shows only what reached Google from his phone
   S.q.filter(i => i.day === S.day).sort((a, b) => (a.tapped < b.tapped ? -1 : 1)).forEach(i => applyItem(v, i, true));
@@ -434,7 +444,7 @@ async function roomLater(evId, room) {
     if (!it.url && !it.fileId) { it.room = room; await qPut(it); } else sentAlready = true;
   }
   const ev = evById(evId);
-  if (ev && ((S.data && (S.data.events.find(e => e.id === evId) || {}).noRoom) || sentAlready)) await addItem(ev, { kind: 'room', room, photoIds: [] });
+  if (ev && ((S.data && ((S.data.events || []).find(e => e.id === evId) || {}).noRoom) || sentAlready)) await addItem(ev, { kind: 'room', room, photoIds: [] });
   await refreshQ(); render(); pump();
 }
 
@@ -1184,6 +1194,8 @@ function renderMain() {
   if (!S.as) h += `<details class="sent"${S.openLog ? ' open' : ''}><summary>Sent today: ${sentToday.length} ✓</summary>${sentToday.length ? sentToday.map(l => `<div>${esc(clock(l.t))} - ${esc(l.d)}</div>`).join('') : '<div>Nothing sent yet today.</div>'}</details>`;
   h += `<button class="bigt" data-a="bigtext">Aa Large text: ${S.bigText ? 'On' : 'Off'}</button>`;
   h += `<p class="ver">AGM Crew App ${VERSION}${navigator.standalone || matchMedia('(display-mode: standalone)').matches ? '' : ' - open it from the home-screen icon, not the browser'}</p>`;
+  // v2.3.1: for Colby only - the last odd answer from Google, so the cause can be found from a screenshot
+  if (S.meta.owner && S.odd && ymd(new Date(S.odd.at)) === t) h += `<p class="ver">Odd answer from Google at ${esc(clock(S.odd.at))} (${esc(S.odd.keys || 'empty')}) - skipped</p>`;
   m.innerHTML = h; bindFiles(m); snapX();
 }
 function render() { renderHead(); renderBar(); renderMain(); }
@@ -1384,7 +1396,7 @@ const daysSince = d => d ? Math.max(0, Math.round((toDate(today()) - toDate(d)) 
     with no Time in? Map points come with the day from Google; the phone's location never leaves the phone. */
 function checkHere(force) {
   if (S.as || S.day !== today() || !S.data || !navigator.geolocation || document.visibilityState === 'hidden') return;
-  const open = S.data.events.filter(e => e.job && e.lat != null && !e.tin && !e.close);
+  const open = (S.data.events || []).filter(e => e.job && e.lat != null && !e.tin && !e.close);
   if (!open.length) { S.here = null; return; }
   if (!force && Date.now() - S.hereAt < 120000) return;
   S.hereAt = Date.now();
@@ -1823,6 +1835,7 @@ setInterval(() => checkHere(), 30000);
     S.log = (await kvGet('log')) || [];
     S.myRooms = (await kvGet('myRooms')) || [];
     S.pc = (await kvGet('pc')) || {};
+    S.odd = (await kvGet('odd')) || null;
     const c = await kvGet('day:' + S.day);
     if (c) { S.data = c.data; S.at = c.at; }
     // photos held by an older version (room question) go with no room; tray photos wait for Send (v2.0)
