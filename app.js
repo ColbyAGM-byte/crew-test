@@ -1,9 +1,9 @@
-// AGM Crew App v2.4 (12/15/2026) - the phone page. v2.3.1 12/15/2026, v2.3 12/14/2026, v2.2 12/12/2026, v2.1 12/9/2026, v2.0 12/7/2026, v1.0 12/5/2026.
+// AGM Crew App v2.4.1 (12/16/2026) - the phone page. v2.4 12/15/2026, v2.3.1 12/15/2026, v2.3 12/14/2026, v2.2 12/12/2026, v2.1 12/9/2026, v2.0 12/7/2026, v1.0 12/5/2026.
 // Every tap is saved on the phone first and sent in the background. Anything not sent yet is
 // finished the next time the app is opened. An item leaves the phone only after Google confirms it.
 'use strict';
 
-const VERSION = '2.4';
+const VERSION = '2.4.1';
 const DOCS = ['Measure sheet', 'Road copy', 'Other'];   // what a scan is (v2.0 - replaces the paperwork photo buttons)
 const UNDO_MS = window.__agmUndo || 5000;   // Undo window: a tap waits this long on the phone before it is sent (Colby 12/7)
 const P = new URLSearchParams(location.search);
@@ -1477,9 +1477,11 @@ function nearbyHtml(s) {
 
 /* ---------- the pop-up sheets ---------- */
 function openSheet(s) { S.sheet = s; renderSheet(); }
+/** v2.4.1 (Colby 12/16): while a sheet is open the page behind it is locked, so a swipe always moves the sheet. */
+function sheetLock(on) { document.documentElement.classList.toggle('sheeton', !!on); }
 function closeSheet() {
   zoomClose();
-  S.sheet = null; $('#sheet').hidden = true; $('#sheet').innerHTML = '';
+  S.sheet = null; $('#sheet').hidden = true; $('#sheet').innerHTML = ''; sheetLock(false);
 }
 function pickBtns(list, chosen, act) {
   return list.map(r => `<button data-a="${act}" data-v="${esc(r)}" aria-pressed="${chosen.includes(r)}">${esc(r)}</button>`).join('');
@@ -1554,7 +1556,7 @@ function nextHtml(s) {
 function renderSheet() {
   if (picking() && S.sheet) { S.dirtySheet = true; return; }
   const s = S.sheet, el = $('#sheet');
-  if (!s) { el.hidden = true; el.innerHTML = ''; return; }
+  if (!s) { el.hidden = true; el.innerHTML = ''; sheetLock(false); return; }
   let h = '';
   if (s.type === 'close') h = closeHtml(s);
   else if (s.type === 'note' || s.type === 'jnote') {
@@ -1586,11 +1588,17 @@ function renderSheet() {
       <div class="typed"><input type="text" id="roomTxt" placeholder="Other room" maxlength="30" autocomplete="off"><button data-a="roomtyped">Use</button></div>
       <div class="actions"><button class="alt" data-a="cancel">Cancel</button></div>`;
   }
-  const keep = el.querySelector('.pane'), top = keep ? keep.scrollTop : 0, same = el.dataset.t === s.type && !el.hidden;
-  el.innerHTML = '<div class="pane' + (s.type === 'gallery' || s.type === 'nearby' ? ' full' : '') + '" role="dialog">' + (s.type === 'gallery' || s.type === 'nearby' ? '' : undoLine(true)) + h + '</div>';
+  /* v2.4.1 (Colby 12/16): the scrolling box itself is kept and only its inside is re-drawn. Swapping the whole box
+     on a tap sometimes left the iPhone unable to scroll it, so a swipe moved the page behind instead. */
+  const full = s.type === 'gallery' || s.type === 'nearby', same = el.dataset.t === s.type && !el.hidden;
+  let pane = el.querySelector('.pane');
+  if (!pane || el.children.length !== 1) { el.innerHTML = '<div class="pane" role="dialog"></div>'; pane = el.firstChild; }
+  const top = pane.scrollTop;
+  pane.className = 'pane' + (full ? ' full' : '');
+  pane.innerHTML = (full ? '' : undoLine(true)) + h;
   el.dataset.t = s.type;
-  if (same) el.querySelector('.pane').scrollTop = top;   // a re-draw keeps the place in a long sheet
-  el.hidden = false;
+  pane.scrollTop = same ? top : 0;   // a re-draw keeps the place in a long sheet; a new sheet starts at its top
+  el.hidden = false; sheetLock(true);
   bindFiles(el); snapX();
 }
 function openJob(id) {

@@ -148,6 +148,11 @@
   #sheet { position:fixed; inset:0; background:rgba(20,26,36,.45); z-index:20; display:flex; align-items:flex-end; justify-content:center; }
   #sheet[hidden] { display:none; }
   .pane { background:#fff; width:100%; max-width:560px; border-radius:18px 18px 0 0; padding:16px 14px calc(env(safe-area-inset-bottom) + 16px); max-height:88vh; overflow:auto; }
+  /* v2.4.1 (Colby 12/16): while a sheet is open only the sheet scrolls - never the page behind it */
+  html.sheeton, html.sheeton body { overflow:hidden; }
+  #sheet, .pane { overscroll-behavior:contain; }
+  .pane { -webkit-overflow-scrolling:touch; }
+  @supports (height:1dvh) { .pane { max-height:88dvh; } .pane.full { height:94dvh; } }
   .pane h3 { margin:0 0 4px; font-size:18px; }
   .pane .sub { color:var(--soft); font-size:14px; margin-bottom:10px; word-break:break-word; }
   .lb { display:block; font-weight:700; font-size:14px; margin:12px 0 6px; }
@@ -263,7 +268,7 @@
 <main id="main"></main>
 <div id="sheet" hidden></div>
 <div id="toast" hidden></div>
-<script src="job.js?v=2.4"></script>
-<script src="app.js?v=2.4"></script>
+<script src="job.js?v=2.4.1"></script>
+<script src="app.js?v=2.4.1"></script>
 </body>
 </html>
