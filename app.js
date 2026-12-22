@@ -742,7 +742,7 @@ function backoff(it, err, step) {
 }
 /** What a saved item is, in words (the Sent today list and the problem report). */
 function itemName(it) {
-  if (it.type === 'report') return 'Problem report to Colby';
+  if (it.type === 'report') return 'App problem report to Colby';
   if (it.type === 'photo') return ((it.pdf ? 'Scan ' : 'Photo ') + (it.name || '')).trim();
   if (it.kind === 'time') return 'Time ' + it.which + ' ' + (it.clear ? 'cleared' : t12(it.time));
   if (it.kind === 'closeout') return 'Close-out: ' + closeLabel(it.result, it.closeKind);
@@ -822,7 +822,7 @@ function sendOnLeave() {
     });
 }
 
-/* ---------- Report a problem (v2.5, agreed 12/21/2026) ----------
+/* ---------- Report an app problem (v2.5, agreed 12/21/2026; named so it is not taken for a job problem, Colby 12/22) ----------
    The man types what happened; Colby gets an email with the app version, the last taps, what is still waiting on
    the phone and the signal. Saved on the phone first like every tap, so it also works with no signal. */
 const TAPS_KEPT = 20;
@@ -1650,8 +1650,8 @@ function renderSheet() {
     h += `<textarea id="txt" placeholder="Type the note">${esc(s.note)}</textarea>${TALK}
       <div class="actions"><button class="alt" data-a="cancel">Cancel</button><button data-a="sendnote">Send</button></div>`;
   } else if (s.type === 'report') {
-    h = `<h3>Report a problem</h3><div class="sub">Goes to Colby only. Your last taps, anything still waiting to send, the app version and your signal are added for you.</div>
-      <textarea id="txt" maxlength="2000" placeholder="What happened? What did you tap, and what did you expect?">${esc(s.note)}</textarea>${TALK}
+    h = `<h3>Report an app problem</h3><div class="sub"><b>Only for trouble with this app.</b> For a problem on a job, use Note for the office on that job.<br>Goes to Colby only. Your last taps, anything still waiting to send, the app version and your signal are added for you.</div>
+      <textarea id="txt" maxlength="2000" placeholder="What did the app do wrong? What did you tap?">${esc(s.note)}</textarea>${TALK}
       <div class="actions"><button class="alt" data-a="cancel">Cancel</button><button data-a="sendreport">Send</button></div>`;
   } else if (s.type === 'time') {
     h = `<h3>${s.which === 'in' ? 'Time in' : 'Time out'}</h3><div class="sub">${esc(s.title)}<br>${esc(dayLabel(s.day))}</div>
