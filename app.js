@@ -3,7 +3,7 @@
 // finished the next time the app is opened. An item leaves the phone only after Google confirms it.
 'use strict';
 
-const VERSION = '2.5';
+const VERSION = '2.6';
 const DOCS = ['Measure sheet', 'Road copy', 'Other'];   // what a scan is (v2.0 - replaces the paperwork photo buttons)
 const UNDO_MS = window.__agmUndo || 5000;   // Undo window: a tap waits this long on the phone before it is sent (Colby 12/7)
 const P = new URLSearchParams(location.search);
@@ -116,7 +116,7 @@ const S = {
 async function refreshQ() { S.q = await qAll(); }
 /** Where a day is kept on the phone: his own days as before; the owner's crew tabs apart. */
 const dk = (day, as) => 'day:' + (as ? 'as:' + as + ':' : '') + day;
-const READ_ONLY_OK = ['day', 'photos', 'counts', 'thumbs'];
+const READ_ONLY_OK = ['day', 'photos', 'counts', 'thumbs', 'find'];
 /** Told to Google with each day load so the owner can see what this phone last did. */
 function phoneState() {
   const ph = S.q.filter(i => i.type === 'photo').length;
@@ -162,7 +162,7 @@ async function loadDay(day, prefetch) {
       const e = new Error('Google sent an incomplete answer'); e.odd = true; throw e;
     }
     S.oddTries = 0;
-    S.meta ={ user: j.user, owner: j.owner, minDay: j.minDay, maxDay: j.maxDay, rooms: j.rooms || [], reasons: j.reasons || [], needs: j.needs || [], crews: j.crews || [] };
+    S.meta ={ user: j.user, owner: j.owner, minDay: j.minDay, maxDay: j.maxDay, rooms: j.rooms || [], reasons: j.reasons || [], needs: j.needs || [], crews: j.crews || [], find: !!j.find };
     await kvSet('meta', S.meta);
     await kvSet(dk(j.day, as), { data: j, at: Date.now() });
     if (S.as === as) {
@@ -747,6 +747,8 @@ function itemName(it) {
   if (it.kind === 'time') return 'Time ' + it.which + ' ' + (it.clear ? 'cleared' : t12(it.time));
   if (it.kind === 'closeout') return 'Close-out: ' + closeLabel(it.result, it.closeKind);
   if (it.kind === 'note') return it.ntype === 'Job' ? 'Job note' : 'Note to the office';
+  if (it.kind === 'call') return 'Call: ' + (CALLS.find(c => c.v === it.result) || {}).label;
+  if (it.kind === 'moveback') return 'Undo the move to today';
   return 'Room ' + it.room + ' on photos';
 }
 async function logSent(it) {
@@ -766,7 +768,7 @@ async function sendOps() {
   if (!ops.length) return;
   try {
     const j = await api('save', { items: opItems(ops) });
-    for (const id of j.saved || []) { const it = ops.find(o => o.id === id); await qDel(id); if (it) { await confirmItem(it); await logSent(it); } }
+    for (const id of j.saved || []) { const it = ops.find(o => o.id === id); await qDel(id); if (it) { await confirmItem(it); await logSent(it); await findAnswer(it, (j.results || {})[id]); } }
     for (const f of j.failed || []) { const it = ops.find(o => o.id === f.id); if (it) { backoff(it, f.error, 'saving'); await qPut(it); } }
     if (!(j.failed || []).length) S.lastErr = '';
     if ((j.saved || []).length === 25) again = true;
@@ -811,7 +813,7 @@ function sendOnLeave() {
   p.then(r => r.json())
     .then(async j => {
       if (!j || !j.ok) throw new Error((j && j.error) || 'Google said no');
-      for (const id of j.saved || []) { const it = batch.find(o => o.id === id); await qDel(id); if (it) { await confirmItem(it); await logSent(it); } }
+      for (const id of j.saved || []) { const it = batch.find(o => o.id === id); await qDel(id); if (it) { await confirmItem(it); await logSent(it); await findAnswer(it, (j.results || {})[id]); } }
       // a failed item stays on the phone; the usual sender retries it
     })
     .catch(() => { /* still on the phone - sent when the app is open again */ })
@@ -837,7 +839,7 @@ const titleOf = id => ((S.data && S.data.events || []).find(e => e.id === id) ||
 function tapWords(t) {
   const el = t && t.closest && t.closest('[data-a], label.btn, a.tel, a.btn, a[data-map], summary');
   if (!el || el.disabled || el.dataset.a === 'report' || (S.sheet && S.sheet.type === 'report')) return '';
-  const job = titleOf(el.dataset.ev || (S.sheet && S.sheet.evId) || S.open);
+  const job = titleOf(el.dataset.ev || (S.sheet && S.sheet.evId) || S.open) || findTitle(el.dataset.ev);
   let w;
   if (/^(open|goto)$/.test(el.dataset.a || '')) w = 'Open job';
   else if (el.dataset.map) w = 'Directions';
@@ -1156,6 +1158,7 @@ function jobRow(ev) {
   if (p.tray) marks.push(`<span class="mk y">${plural(p.tray, 'photo')} not sent yet</span>`);
   const nj = (ev.jnotes || []).length + crewNotesOf(ev).length;
   if (nj) marks.push(`<span class="mk">📝 ${nj}</span>`);
+  if (ev.movedFrom) marks.push(`<span class="mk">Moved up from ${esc(dayLabel(ev.movedFrom))}</span>`);
   const town = townOf(ev.where);
   let un = null;
   try { un = typeof unitOf === 'function' ? unitOf(ev.where, ev.lines, ev.title) : null; } catch (e) { un = null; }
@@ -1205,6 +1208,7 @@ function card(ev, isToday, isPast) {
       <button class="alt wide" data-a="note" data-ev="${esc(ev.id)}">✉️ Note for the office</button>
     </div>`}
     ${noRoom && !S.as ? `<button class="link" data-a="roomlater" data-ev="${esc(ev.id)}">${plural(noRoom, 'photo')} ${noRoom === 1 ? 'has' : 'have'} no room - add one</button>` : ''}
+    ${ev.movedFrom && isToday && !S.as && !ev.tin && !ev.close ? `<button class="link" data-a="fback" data-ev="${esc(ev.id)}">Moved up from ${esc(dayLabel(ev.movedFrom))} - undo the move</button>` : ''}
     ${jobBody(ev)}
   </div>`;
 }
@@ -1277,12 +1281,14 @@ function renderMain() {
     const jobs = v.events.filter(e => e.job);
     const needs = jobs.filter(e => e.tout && !e.close);
     if (needs.length) h += `<div class="flag">Needs a close-out:${needs.map(e => `<button data-a="goto" data-ev="${esc(e.id)}">Stop ${e.stop} - ${esc(e.title)}</button>`).join('')}</div>`;
+    if (isToday && !S.as) h += findFlags();
     if (!v.events.length) h += '<div class="msg">Nothing on the calendar this day.</div>';
     v.events.forEach(e => {
       h += e.job ? jobRow(e)
         : `<div class="row"><b>${esc(t12(e.start))}${e.end ? ' – ' + esc(t12(e.end)) : ''}</b> ${esc(e.title)}${e.where ? ' · <a data-map="' + esc(e.where) + '" href="' + esc(mapsLink(e.where)) + '" target="_blank" rel="noopener">' + esc(e.where) + '</a>' : ''}</div>`;
     });
   }
+  if (isToday && v && S.meta.find) h += '<button class="nearbyB findB" data-a="find">🔎 Find more work</button>';
   const sentToday = S.log.filter(l => ymd(new Date(l.t)) === t);
   if (!S.as) h += `<details class="sent"${S.openLog ? ' open' : ''}><summary>Sent today: ${sentToday.length} ✓</summary>${sentToday.length ? sentToday.map(l => `<div>${esc(clock(l.t))} - ${esc(l.d)}</div>`).join('') : '<div>Nothing sent yet today.</div>'}</details>`;
   h += `<button class="bigt" data-a="bigtext">Aa Large text: ${S.bigText ? 'On' : 'Off'}</button>`;
@@ -1559,6 +1565,165 @@ function nearbyHtml(s) {
   return h + '<div class="meta">To pull one into today, tell Claude in chat (one line is enough).</div>';
 }
 
+/* ---------- Find more work (v2.6, Colby 12/15): move a future job into today ----------
+   Nearest jobs first, of his own calendar plus jobs marked for any crew. He calls the customer and taps the result;
+   Google writes it in the job's notes and only Confirmed moves the job to today. Warnings only, nothing is blocked. */
+const FIND_FIRST = 8;
+const CALLS = [
+  { v: 'confirmed', label: 'Confirmed via phone' }, { v: 'message', label: 'Left message' },
+  { v: 'nomessage', label: 'Called - no message' }, { v: 'refused', label: 'Customer refused' }];
+const findTitle = id => ((((S.sheet && S.sheet.type === 'find' && S.sheet.data) || {}).jobs || []).find(j => j.id === id) || {}).title || '';
+const minsOf = hm => { const p = String(hm || '').split(':'); return Number(p[0]) * 60 + Number(p[1]); };
+/** Half an hour from now, on the next quarter hour. */
+function soon() { const d = new Date(), m = Math.min(23 * 60, Math.ceil((d.getHours() * 60 + d.getMinutes() + 30) / 15) * 15); return pad(Math.floor(m / 60)) + ':' + pad(m % 60); }
+const lengthText = m => m < 60 ? m + ' min' : Math.floor(m / 60) + ' hr' + (m % 60 ? ' ' + m % 60 + ' min' : '');
+const milesText = d => (d < 10 ? d.toFixed(1) : Math.round(d)) + ' mi';
+const callsWaiting = () => S.q.filter(i => i.kind === 'call');
+
+async function openFind() {
+  const as = S.as, key = 'find:' + as, s = { type: 'find', data: null, err: '', q: '', show: FIND_FIRST, pos: null, posNote: '', loading: true, as };
+  const c = await kvGet(key);
+  if (c) s.data = c;
+  openSheet(s);
+  if (navigator.geolocation && !as) {
+    navigator.geolocation.getCurrentPosition(p => { s.pos = { lat: p.coords.latitude, lng: p.coords.longitude }; if (S.sheet === s) renderSheet(); },
+      () => { s.posNote = 'Location is off'; if (S.sheet === s) renderSheet(); }, { enableHighAccuracy: false, timeout: 12000, maximumAge: 120000 });
+  } else s.posNote = as ? 'Crew location not known here' : 'No location on this phone';
+  return loadFind(s, key);
+}
+async function loadFind(s, key) {
+  try {
+    const j = await api('find', {}, 60000);
+    if (!Array.isArray(j.jobs)) throw new Error('Google sent an incomplete answer');
+    s.data = { jobs: j.jobs, shop: j.shop, unread: j.unread || [], testing: !!j.testing, at: j.at || Date.now() }; s.err = '';
+    kvSet(key || 'find:' + s.as, s.data);
+  } catch (e) { s.err = navigator.onLine === false ? 'No signal' : String(e.message || e); }
+  s.loading = false;
+  if (S.sheet === s) renderSheet();
+}
+/** Where "nearest" is measured from: the phone, else the stop he is on or did last today, else the shop. */
+function findFrom(s) {
+  if (s.pos) return { at: s.pos, note: '' };
+  const v = S.day === today() ? view() : null;
+  const stops = v ? v.events.filter(e => e.job && e.lat != null && e.tin).sort((a, b) => (a.tin < b.tin ? 1 : -1)) : [];
+  const pre = s.posNote ? s.posNote + ' - measured' : 'Finding where you are - for now measured';
+  if (stops.length) return { at: stops[0], note: pre + ' from your last stop.' };
+  return s.data && s.data.shop ? { at: s.data.shop, note: pre + ' from the shop.' } : { at: null, note: '' };
+}
+function findHtml(s) {
+  return `<div class="actions top"><button class="alt" data-a="cancel">Close</button></div><h3>Find more work</h3>
+    <div class="sub">Time left today? Call the customer. If they say yes, the job moves to today.</div>
+    <input type="text" id="fwq" placeholder="Search name, street, town, job number" autocomplete="off" autocorrect="off" value="${esc(s.q)}">
+    <div id="fwbody">${findBody(s)}</div>`;
+}
+function findBody(s) {
+  const d = s.data;
+  let h = '';
+  if (s.err) h += `<div class="flag">${esc(s.err)}${d ? ' - showing the list from ' + esc(whenText(d.at)) : ''}.</div>`;
+  if (!d) return h + `<div class="msg">${s.err ? 'Find more work needs signal the first time.' : 'Loading the coming jobs…'}</div>`;
+  const from = findFrom(s), moving = new Set(callsWaiting().filter(i => i.result === 'confirmed').map(i => i.eventId));
+  const words = s.q.toLowerCase().split(/\s+/).filter(Boolean), t = today();
+  const have = new Set(((S.day === t && S.data && S.data.events) || []).map(e => e.id));
+  let list = d.jobs.filter(j => j.date > t && !moving.has(j.id) && !have.has(j.id)).map(j => Object.assign({}, j, { mi: from.at && j.lat != null ? miles(from.at, j) : null }));
+  const notIn = list.filter(j => !j.ready.ok).length;
+  if (words.length) list = list.filter(j => { const hay = [j.title, j.where, j.crew].concat(j.lines).join(' ').toLowerCase(); return words.every(w => hay.includes(w)); });
+  else list = list.filter(j => j.ready.ok);
+  list.sort((a, b) => (a.mi == null) - (b.mi == null) || a.mi - b.mi || (a.date < b.date ? -1 : 1));
+  if (d.testing && !s.as) h += '<div class="flag">Test mode: only jobs that start with TEST can be moved. Search "test" to find them.</div>';
+  if (from.note) h += `<div class="meta">${esc(from.note)}</div>`;
+  if ((d.unread || []).length) h += `<div class="flag">Google could not read: ${esc(d.unread.join(', '))}. Some jobs may be missing.</div>`;
+  h += `<div class="meta">${words.length ? plural(list.length, 'job') + ' found' : 'Nearest first · ' + plural(list.length, 'job') + ' ready'}${!words.length && notIn ? ` · ${notIn} waiting on materials (search to see them)` : ''} · straight-line miles${s.loading ? ' · updating…' : ''}</div>`;
+  if (!list.length) return h + `<div class="msg">${words.length ? 'No coming job matches that.' : 'No coming jobs are ready to move up.'}</div>`;
+  h += list.slice(0, s.show).map(j => findCard(j, d)).join('');
+  if (list.length > s.show) h += `<button class="alt nearbyB" data-a="fmore">Show more (${list.length - s.show} left)</button>`;
+  return h;
+}
+function jobOf(j) { try { return parseJob(j.lines || [], {}); } catch (e) { return null; } }
+function findCard(j, d) {
+  const J = jobOf(j), type = (J && J.type) || (j.kind === 'Measure' ? 'MEASURE' : '');
+  let u = null;
+  try { u = unitOf(j.where, j.lines, j.title); } catch (e) { u = null; }
+  const shop = /INSTALL/.test(type) && d.shop && j.lat != null ? miles(d.shop, j) : null;
+  const wait = callsWaiting().find(i => i.eventId === j.id);
+  return `<div class="nb" id="fw-${esc(j.id)}">
+    <div class="nbtop"><span class="nbmi">${j.mi == null ? 'no map point' : milesText(j.mi)}</span>${shop == null ? '' : `<span class="nbwhen">${milesText(shop)} from the shop</span>`}<span class="nbtime">${j.mins ? lengthText(j.mins) : 'time not given'}${j.men ? ' · ' + plural(j.men, 'man').replace('mans', 'men') : ''}</span></div>
+    <div class="nbtitle">${esc(j.title)}</div>
+    <div class="nbwhen">Booked ${esc(dayLabel(j.date))} ${esc(t12(j.start))}${j.crew ? ' for ' + esc(j.crew) : ''}${j.any ? ' · <b>any crew can take it</b>' : ''}</div>
+    ${u ? `<div class="unit"><span class="ubadge">${esc(u.label)}</span>${u.place ? ` <span class="uplace">${esc(u.place)}</span>` : ''}</div>` : ''}
+    <div class="nbscope">${type ? `<span class="jtype ${TYPE_CLASS[type] || ''}">${esc(type)}</span> ` : ''}${J && J.scope ? withCalls(J.scope) : ''}</div>
+    ${j.ready.ok ? '' : `<div class="fwwarn">⚠ Not ready: ${esc(j.ready.why)}</div>`}
+    ${j.warns.map(w => `<div class="fwwarn">⚠ ${esc(w)}</div>`).join('')}
+    ${j.asks.req.length || j.asks.avail.length ? `<div class="nbask"><div class="alabel">⚠ The customer asked for certain days or is away</div>${j.asks.req.concat(j.asks.avail).map(l => `<div class="nbnote">${esc(l)}</div>`).join('')}</div>` : ''}
+    ${j.told ? `<div class="fwinfo">Customer was told ${esc(j.told.trim())}</div>` : ''}
+    ${j.calls.map(l => `<div class="fwinfo">📞 ${esc(l)}</div>`).join('')}
+    ${wait ? `<div class="fwinfo">📞 ${esc((CALLS.find(c => c.v === wait.result) || {}).label)} - waiting to send</div>` : ''}
+    ${j.where ? `<a class="where" data-map="${esc(j.where)}" href="${esc(mapsLink(j.where))}" target="_blank" rel="noopener">📍 ${esc(j.where)}</a>` : ''}
+    ${J && J.main ? `<div class="nbc"><b>${esc(J.main.name)}</b> ${J.main.phones.map(callLink).join(' ')}</div>` : ''}
+    ${fold('fw:' + j.id, 'All job details', `<div class="lines">${crewLines(j.lines).map(l => '<div>' + withCalls(l) + '</div>').join('')}</div>`)}
+    ${S.as || (d.testing && !j.test) ? '' : `<button class="fwcall" data-a="fcall" data-ev="${esc(j.id)}">I called - tap the result</button>`}
+  </div>`;
+}
+/** Today's stops still open that the new time runs into. */
+function overlapHtml(s) {
+  if (s.pick !== 'confirmed' || !/^\d\d:\d\d$/.test(s.time)) return '';
+  const a = minsOf(s.time), b = a + (s.job.mins || 60), v = S.day === today() ? view() : null;
+  const hit = v ? v.events.filter(e => e.job && !e.close && !e.tout && e.end && minsOf(e.start) < b && minsOf(e.end) > a) : [];
+  return hit.length ? `<div class="fwwarn">⚠ Runs into ${hit.map(e => esc(t12(e.start) + '–' + t12(e.end) + ' ' + e.title)).join(' and ')}</div>` : '';
+}
+function callHtml(s) {
+  const j = s.job, J = jobOf(j), phones = J && J.main ? J.main.phones : [];
+  let h = `<h3>How did the call go?</h3><div class="sub">${esc(j.title)}<br>Booked ${esc(dayLabel(j.date))} ${esc(t12(j.start))}</div>`;
+  if (J && J.main) h += `<div class="fwphone">${esc(J.main.name)} ${phones.map(callLink).join(' ')}</div>`;
+  h += `<div class="pick calls">${CALLS.map(c => `<button data-a="fpick" data-v="${c.v}" aria-pressed="${s.pick === c.v}">${c.label}</button>`).join('')}</div>`;
+  if (s.pick === 'confirmed') h += `<div class="q">What time today did you tell them?</div><input type="time" id="ftime" value="${esc(s.time)}"><div id="foverlap">${overlapHtml(s)}</div>`;
+  if (s.pick) h += `<div class="q">Anything to add? (optional)</div><textarea id="txt" class="short" maxlength="500" placeholder="What the customer said">${esc(s.note)}</textarea>`;
+  h += `<div class="actions"><button class="alt" data-a="fcancel">Back</button><button data-a="fsend"${s.pick ? '' : ' disabled'}>${s.pick === 'confirmed' ? 'Move to today' : 'Save'}</button></div>`;
+  if (s.pick && s.pick !== 'confirmed') h += `<div class="hint">The job stays on ${esc(dayLabel(j.date))}. The result goes in its notes.</div>`;
+  return h;
+}
+function backToFind(f) {
+  openSheet(f);
+  const p = $('#sheet .pane'); if (p) p.scrollTop = f.y || 0;
+}
+async function sendCall(s) {
+  if (!s.pick) return;
+  const want = s.pick === 'confirmed';
+  if (want && !/^\d\d:\d\d$/.test(s.time)) { toast('Pick the time first'); return; }
+  if (s.sent) return;   // a second tap on the same button
+  s.sent = true;
+  const it = { id: uid(), type: 'op', kind: 'call', tapped: new Date().toISOString(), tries: 0, next: 0, day: today(), eventId: s.job.id, ticket: s.job.ticket || '', job: s.job.title,
+    result: s.pick, time: want ? s.time : '', note: s.note.trim() };
+  await qPut(it); await refreshQ();
+  if (want) { closeSheet(); if (S.day !== today()) await goDay(today()); } else backToFind(s.from);
+  render();
+  toast(navigator.onLine === false ? 'Saved on the phone - goes when you have signal' : want ? 'Moving the job to today…' : 'Saved in the job notes');
+  pump();
+}
+function backHtml(s) {
+  return `<h3>Undo the move?</h3><div class="sub">${esc(s.title)}<br>The job goes back to ${esc(dayLabel(s.from))}, same time as before.</div>
+    <div class="q">Does the customer need a call about it?</div>
+    <div class="pick"><button data-a="fbackgo" data-v="ok">No - they know, or were never called</button><button data-a="fbackgo" data-v="tell">Yes - someone still has to call</button></div>
+    <div class="actions"><button class="alt" data-a="cancel">Keep it on today</button></div>`;
+}
+/** Google's answer to a call result or an Undo. A job that could not be moved stays on the list until he taps OK. */
+async function findAnswer(it, res) {
+  if (it.kind !== 'call' && it.kind !== 'moveback') return;
+  const ok = res && (it.kind === 'moveback' ? res.undone : it.result !== 'confirmed' ? !res.msg : res.moved);
+  if (!ok) {
+    S.fwNo = (S.fwNo || []).concat({ id: it.id, d: today(), job: it.job, msg: (it.kind === 'moveback' ? 'NOT undone. ' : it.result === 'confirmed' ? 'NOT moved to today. ' : 'Call not noted. ') + ((res && res.msg) || 'Google gave no reason. Tell Colby.') }).slice(-5);
+    await kvSet('fwNo', S.fwNo);
+  } else if (it.kind === 'moveback') toast('The job is back on its old day');
+  else if (it.result === 'confirmed') toast('Moved to today - ' + it.job.slice(0, 50));
+  if (it.kind === 'moveback' || it.result === 'confirmed') setTimeout(() => { if (S.day === today()) loadDay(S.day); }, 200);
+  if (S.sheet && S.sheet.type === 'find') { const s = S.sheet; setTimeout(() => loadFind(s), 200); }
+}
+/** On today's list: moves still waiting to reach Google, and ones Google could not make. */
+function findFlags() {
+  return callsWaiting().filter(i => i.result === 'confirmed').map(i => `<div class="flag">Moving to today: ${esc(i.job)} at ${esc(t12(i.time))}${i.tries || navigator.onLine === false ? ' - waiting for signal' : '…'}</div>`).join('')
+    + S.q.filter(i => i.kind === 'moveback').map(i => `<div class="flag">Going back to its old day: ${esc(i.job)}…</div>`).join('')
+    + (S.fwNo || []).filter(x => x.d === today()).map(x => `<div class="flag">${esc(x.job)}: ${esc(x.msg)}<button data-a="fclear" data-v="${esc(x.id)}">OK</button></div>`).join('');
+}
+
 /* ---------- the pop-up sheets ---------- */
 function openSheet(s) { S.sheet = s; renderSheet(); }
 /** v2.4.1 (Colby 12/16): while a sheet is open the page behind it is locked, so a swipe always moves the sheet. */
@@ -1640,6 +1805,7 @@ function nextHtml(s) {
 function renderSheet() {
   if (picking() && S.sheet) { S.dirtySheet = true; return; }
   const s = S.sheet, el = $('#sheet');
+  if (s && s.type === 'find' && !el.hidden && el.dataset.t === 'find' && $('#fwbody')) { $('#fwbody').innerHTML = findBody(s); return; }   // the search box keeps its place while he types
   if (!s) { el.hidden = true; el.innerHTML = ''; sheetLock(false); return; }
   let h = '';
   if (s.type === 'close') h = closeHtml(s);
@@ -1666,6 +1832,9 @@ function renderSheet() {
       <div class="actions"><button class="alt" data-a="cancel">Cancel</button><button data-a="herego" data-ev="${esc(s.evId)}">Time in anyway</button></div>`;
   } else if (s.type === 'next') h = nextHtml(s);
   else if (s.type === 'nearby') h = nearbyHtml(s);
+  else if (s.type === 'find') h = findHtml(s);
+  else if (s.type === 'fcall') h = callHtml(s);
+  else if (s.type === 'fback') h = backHtml(s);
   else if (s.type === 'gallery') h = galleryHtml(s);
   else if (s.type === 'tray') h = trayHtml(s);
   else if (s.type === 'scan') h = scanHtml(s);
@@ -1678,7 +1847,7 @@ function renderSheet() {
   }
   /* v2.4.1 (Colby 12/16): the scrolling box itself is kept and only its inside is re-drawn. Swapping the whole box
      on a tap sometimes left the iPhone unable to scroll it, so a swipe moved the page behind instead. */
-  const full = s.type === 'gallery' || s.type === 'nearby', same = el.dataset.t === s.type && !el.hidden;
+  const full = s.type === 'gallery' || s.type === 'nearby' || s.type === 'find', same = el.dataset.t === s.type && !el.hidden;
   let pane = el.querySelector('.pane');
   if (!pane || el.children.length !== 1) { el.innerHTML = '<div class="pane" role="dialog"></div>'; pane = el.firstChild; }
   const top = pane.scrollTop;
@@ -1712,6 +1881,24 @@ async function onTap(a, v, evId, el) {
     case 'today': S.open = null; return goDay(today());
     case 'refresh': return loadDay(S.day);
     case 'nearby': return openNearby();
+    case 'find': return openFind();
+    case 'fmore': { if (s && s.type === 'find') { s.show += 12; renderSheet(); } return; }
+    case 'fcall': {
+      const j = s && s.type === 'find' && (s.data.jobs || []).find(x => x.id === evId);
+      if (!j || S.as) return;
+      s.y = ($('#sheet .pane') || {}).scrollTop || 0;
+      return openSheet({ type: 'fcall', job: j, from: s, pick: '', time: soon(), note: '' });
+    }
+    case 'fpick': s.pick = v; return renderSheet();
+    case 'fcancel': return backToFind(s.from);
+    case 'fsend': return sendCall(s);
+    case 'fback': if (ev) openSheet({ type: 'fback', evId: ev.id, title: ev.title, from: ev.movedFrom }); return;
+    case 'fbackgo': {
+      const e2 = evById(s.evId); closeSheet();
+      if (e2) return addItem(e2, { kind: 'moveback', tell: v === 'tell' }, 'Undo the move', true);
+      return;
+    }
+    case 'fclear': { S.fwNo = (S.fwNo || []).filter(x => x.id !== v); kvSet('fwNo', S.fwNo); return render(); }
     case 'nsort': { if (s && s.type === 'nearby') { s.sort = v; renderSheet(); } return; }
     case 'nscope': { if (s && s.type === 'nearby') { s.scope = v; kvSet('nbScope', v); renderSheet(); } return; }
     case 'tab': {
@@ -1887,6 +2074,8 @@ document.addEventListener('click', e => {
 document.addEventListener('input', e => {
   const s = S.sheet; if (!s) return;
   const id = e.target.id, val = e.target.value;
+  if (id === 'fwq') { s.q = val; s.show = FIND_FIRST; $('#fwbody').innerHTML = findBody(s); return; }
+  if (id === 'ftime') { s.time = val.slice(0, 5); const o = $('#foverlap'); if (o) o.innerHTML = overlapHtml(s); return; }
   if (id === 'txt') { s.note = val; if (s.type === 'report') S.reportDraft = val; }   // a report closed by accident keeps its words
   else if (id === 'inv') s.invoice = val; else if (id === 'cnote') s.crewNote = val;
   else if (id === 'cdetail') s.detail = val; else if (id === 'casked') s.asked = val; else if (id === 'docTxt') s.other = val;
@@ -1958,6 +2147,7 @@ setInterval(() => checkHere(), 30000);
     S.myRooms = (await kvGet('myRooms')) || [];
     S.pc = (await kvGet('pc')) || {};
     S.odd = (await kvGet('odd')) || null;
+    S.fwNo = (await kvGet('fwNo')) || [];
     S.taps = ((await kvGet('taps')) || []).concat(S.taps || []).slice(-TAPS_KEPT);
     const c = await kvGet('day:' + S.day);
     if (c) { S.data = c.data; S.at = c.at; }
