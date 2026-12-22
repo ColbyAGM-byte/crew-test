@@ -1,9 +1,9 @@
-// AGM Crew App v2.4.1 (12/16/2026) - the phone page. v2.4 12/15/2026, v2.3.1 12/15/2026, v2.3 12/14/2026, v2.2 12/12/2026, v2.1 12/9/2026, v2.0 12/7/2026, v1.0 12/5/2026.
+// AGM Crew App v2.5 (12/21/2026) - the phone page. v2.4.1 12/16/2026, v2.4 12/15/2026, v2.3.1 12/15/2026, v2.3 12/14/2026, v2.2 12/12/2026, v2.1 12/9/2026, v2.0 12/7/2026, v1.0 12/5/2026.
 // Every tap is saved on the phone first and sent in the background. Anything not sent yet is
 // finished the next time the app is opened. An item leaves the phone only after Google confirms it.
 'use strict';
 
-const VERSION = '2.4.1';
+const VERSION = '2.5';
 const DOCS = ['Measure sheet', 'Road copy', 'Other'];   // what a scan is (v2.0 - replaces the paperwork photo buttons)
 const UNDO_MS = window.__agmUndo || 5000;   // Undo window: a tap waits this long on the phone before it is sent (Colby 12/7)
 const P = new URLSearchParams(location.search);
@@ -39,6 +39,7 @@ const mapsLink = where => 'https://www.google.com/maps/search/?api=1&query=' + e
 // v2.1 (Colby 12/9): messages show at the top and taps go straight through them - nothing ever covers a button.
 // Undo is no longer in this message: it sits on the Time in / Time out button, or in a line at the top of the screen.
 function toast(msg) {
+  noteTap('App said: ' + msg);
   const t = $('#toast');
   t.textContent = msg;
   t.hidden = false;
@@ -123,14 +124,14 @@ function phoneState() {
 }
 
 /* ---------- talking to Google ---------- */
-async function api(action, body, ms) {
+async function api(action, body, ms, keep) {   // keep: the send may finish after the app is left (small bodies only)
   const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = setTimeout(() => ctl && ctl.abort(), ms || 30000);
   try {
     const r = await fetch(API, {
       method: 'POST',
       body: JSON.stringify(Object.assign(S.as && READ_ONLY_OK.indexOf(action) >= 0 ? { as: S.as } : {}, body, { a: action, k: KEY })),
-      redirect: 'follow', signal: ctl ? ctl.signal : undefined
+      redirect: 'follow', keepalive: !!keep, signal: ctl ? ctl.signal : undefined
     });
     let j;
     try { j = await r.json(); } catch (e) { throw new Error('Google sent no answer'); }
@@ -706,6 +707,7 @@ document.addEventListener('pointerup', () => { drag = null; });
 let running = false, again = false, wake = null;
 async function pump() {
   if (!KEY || !DEPLOY) return;
+  sendReports();   // on its own, so a report about stuck items is never stuck behind them
   if (running) { again = true; return; }
   running = true;
   try {
@@ -725,7 +727,7 @@ async function pump() {
   render();
   clearTimeout(wake);
   if (S.q.length && document.visibilityState !== 'hidden') {
-    const ready = S.q.filter(i => !i.hold);
+    const ready = S.q.filter(i => !i.hold && !(i.type === 'report' && flying.has(i.id)));
     if (ready.length) {
       const soonest = Math.min.apply(null, ready.map(i => i.next || 0));
       wake = setTimeout(pump, Math.max(1000, soonest - Date.now()));
@@ -738,15 +740,18 @@ function backoff(it, err, step) {
   it.err = String((err && err.message) || err || '');
   S.lastErr = (step ? step + ': ' : '') + it.err;
 }
+/** What a saved item is, in words (the Sent today list and the problem report). */
+function itemName(it) {
+  if (it.type === 'report') return 'Problem report to Colby';
+  if (it.type === 'photo') return ((it.pdf ? 'Scan ' : 'Photo ') + (it.name || '')).trim();
+  if (it.kind === 'time') return 'Time ' + it.which + ' ' + (it.clear ? 'cleared' : t12(it.time));
+  if (it.kind === 'closeout') return 'Close-out: ' + closeLabel(it.result, it.closeKind);
+  if (it.kind === 'note') return it.ntype === 'Job' ? 'Job note' : 'Note to the office';
+  return 'Room ' + it.room + ' on photos';
+}
 async function logSent(it) {
   const waited = Math.max(0, Math.round((Date.now() - Date.parse(it.tapped)) / 1000));
-  let what;
-  if (it.type === 'photo') what = (it.pdf ? 'Scan ' : 'Photo ') + (it.name || '');
-  else if (it.kind === 'time') what = 'Time ' + it.which + ' ' + t12(it.time);
-  else if (it.kind === 'closeout') what = 'Close-out: ' + closeLabel(it.result, it.closeKind);
-  else if (it.kind === 'note') what = it.ntype === 'Job' ? 'Job note' : 'Note to the office';
-  else what = 'Room ' + it.room + ' on photos';
-  S.log.unshift({ t: Date.now(), d: what + ' - ' + String(it.job || '').slice(0, 40) + ' (' + waited + ' s)' });
+  S.log.unshift({ t: Date.now(), d: itemName(it) + (it.job ? ' - ' + String(it.job).slice(0, 40) : '') + ' (' + waited + ' s)' });
   S.log = S.log.slice(0, 200);
   await kvSet('log', S.log);
 }
@@ -815,6 +820,85 @@ function sendOnLeave() {
       flyingBytes = Math.max(0, flyingBytes - bytes);
       refreshQ().then(() => render()).catch(() => {});
     });
+}
+
+/* ---------- Report a problem (v2.5, agreed 12/21/2026) ----------
+   The man types what happened; Colby gets an email with the app version, the last taps, what is still waiting on
+   the phone and the signal. Saved on the phone first like every tap, so it also works with no signal. */
+const TAPS_KEPT = 20;
+/** The last taps and the messages the app showed; kept on the phone so they survive the app being closed. Never what he typed. */
+function noteTap(d) {
+  S.taps = (S.taps || []).concat({ t: Date.now(), d: String(d).replace(/\s+/g, ' ').trim().slice(0, 160) }).slice(-TAPS_KEPT);
+  kvSet('taps', S.taps).catch(() => {});
+}
+const whenText = ms => { const d = new Date(ms); return (ymd(d) === today() ? '' : (d.getMonth() + 1) + '/' + d.getDate() + ' ') + clock(ms); };
+const titleOf = id => ((S.data && S.data.events || []).find(e => e.id === id) || {}).title || '';
+/** Puts a tap in words: the button's own text and the job it was on. */
+function tapWords(t) {
+  const el = t && t.closest && t.closest('[data-a], label.btn, a.tel, a.btn, a[data-map], summary');
+  if (!el || el.disabled || el.dataset.a === 'report' || (S.sheet && S.sheet.type === 'report')) return '';
+  const job = titleOf(el.dataset.ev || (S.sheet && S.sheet.evId) || S.open);
+  let w;
+  if (/^(open|goto)$/.test(el.dataset.a || '')) w = 'Open job';
+  else if (el.dataset.map) w = 'Directions';
+  else if (/^tel:/.test(el.getAttribute('href') || '')) w = 'Call the customer';
+  else w = el.getAttribute('aria-label') || (el.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 50) || el.dataset.a;
+  return w + (job ? ' - ' + job.slice(0, 80) : '');
+}
+/** What is still on the phone, one line per kind (photos picked together count as one line). */
+function waitingLines(items) {
+  const lines = new Map();
+  items.filter(i => i.type !== 'report').sort((a, b) => (a.tapped < b.tapped ? -1 : 1)).forEach(i => {
+    const bits = ['tapped ' + whenText(Date.parse(i.tapped))];
+    if (i.tray) bits.push('Send not tapped yet');
+    if (i.tries) bits.push('tried ' + i.tries + 'x');
+    if (i.err) bits.push(i.err);
+    const k = (i.type === 'photo' ? (i.pdf ? 'Scan' : 'Photo') : itemName(i)) + ' - ' + String(i.job || '').slice(0, 80) + ' (' + bits.join(', ') + ')';
+    lines.set(k, (lines.get(k) || 0) + 1);
+  });
+  const out = [...lines].map(([k, n]) => (n > 1 ? n + ' x ' : '') + k);
+  return out.length > 20 ? out.slice(0, 20).concat('and ' + (out.length - 20) + ' more') : out;
+}
+function signalText() {
+  const c = navigator.connection || {}, bits = [navigator.onLine === false ? 'No signal' : 'Phone says it has signal'];
+  if (c.type && c.type !== 'unknown') bits.push(c.type);
+  if (c.effectiveType) bits.push('speed like ' + c.effectiveType);   // Android only; an iPhone does not tell
+  bits.push(S.at ? 'calendar last loaded ' + whenText(S.at) : 'calendar not loaded');
+  if (S.err) bits.push('last load failed: ' + S.err);
+  if (S.q.length && S.lastErr) bits.push('last send error: ' + S.lastErr);
+  return bits.join(', ');
+}
+async function saveReport(text) {
+  const items = await qAll();
+  const it = {
+    id: uid(), type: 'report', day: '', eventId: '', job: S.open ? titleOf(S.open) : '', tapped: new Date().toISOString(), tries: 0, next: 0,
+    text: text.slice(0, 2000), pv: VERSION, taps: (S.taps || []).slice(-12).map(x => whenText(x.t) + ' - ' + x.d), waiting: waitingLines(items), signal: signalText(),
+    screen: (S.as ? 'Viewing ' + crewLabel() + "'s tab, " : '') + dayLabel(S.day) + (S.open ? ', job: ' + titleOf(S.open) : ', job list') + (S.bigText ? ', Large text' : ''),
+    phone: navigator.userAgent.slice(0, 250)
+  };
+  await qPut(it);
+  await refreshQ(); render();
+  pump();
+}
+async function sendReports() {
+  let sent = false;
+  try {
+    for (const it of (await qAll()).filter(i => i.type === 'report' && !flying.has(i.id) && (i.next || 0) <= Date.now())) {
+      if (flying.has(it.id)) continue;
+      const body = { id: it.id, tapped: it.tapped, text: it.text, pv: it.pv, taps: it.taps, waiting: it.waiting, signal: it.signal, screen: it.screen, phone: it.phone };
+      const bytes = byteLen(JSON.stringify(body)) + 200;
+      flying.add(it.id); flyingBytes += bytes; sent = true;
+      try {
+        await api('problem', body, 30000, true);
+        await qDel(it.id); await logSent(it);
+      } catch (e) {
+        backoff(it, e, 'problem report'); await qPut(it);
+      } finally {
+        flying.delete(it.id); flyingBytes = Math.max(0, flyingBytes - bytes);
+      }
+    }
+  } catch (e) { S.lastErr = String(e.message || e); }
+  if (sent) { await refreshQ().catch(() => {}); render(); pump(); }   // sets the next try, if one is needed
 }
 
 async function getLinks() {
@@ -1565,6 +1649,10 @@ function renderSheet() {
       : `<h3>📝 Job note</h3><div class="sub">${esc(s.title)}<br>Stays with the job - the next crew sees it. Not emailed.</div>`;
     h += `<textarea id="txt" placeholder="Type the note">${esc(s.note)}</textarea>${TALK}
       <div class="actions"><button class="alt" data-a="cancel">Cancel</button><button data-a="sendnote">Send</button></div>`;
+  } else if (s.type === 'report') {
+    h = `<h3>Report a problem</h3><div class="sub">Goes to Colby only. Your last taps, anything still waiting to send, the app version and your signal are added for you.</div>
+      <textarea id="txt" maxlength="2000" placeholder="What happened? What did you tap, and what did you expect?">${esc(s.note)}</textarea>${TALK}
+      <div class="actions"><button class="alt" data-a="cancel">Cancel</button><button data-a="sendreport">Send</button></div>`;
   } else if (s.type === 'time') {
     h = `<h3>${s.which === 'in' ? 'Time in' : 'Time out'}</h3><div class="sub">${esc(s.title)}<br>${esc(dayLabel(s.day))}</div>
       <input type="time" id="tval" value="${esc(s.value)}">
@@ -1718,6 +1806,18 @@ async function onTap(a, v, evId, el) {
       if (e2) return addItem(e2, { kind: 'note', ntype: job ? 'Job' : 'Office', note: text }, job ? 'Job note' : 'Note');
       return;
     }
+    case 'report':
+      if (!KEY || !DEPLOY) { toast('This link is missing its key - call or text Colby'); return; }
+      return openSheet({ type: 'report', note: S.reportDraft || '' });
+    case 'sendreport': {
+      const text = s.note.trim();
+      if (!text) { toast('Type what happened first'); return; }
+      closeSheet();
+      await saveReport(text);
+      S.reportDraft = '';
+      toast('Thanks - the report is saved and goes to Colby' + (navigator.onLine === false ? ' when you have signal' : ''));
+      return;
+    }
     case 'tray': if (ev) { openSheet({ type: 'tray', evId: ev.id, title: ev.title, day: S.day, sel: new Set(trayItems(ev.id).map(i => i.id)), ready: 0, total: 0 }); } return;
     case 'tpick': { if (s.sel.has(v)) s.sel.delete(v); else s.sel.add(v); return renderSheet(); }
     case 'tsel': { s.sel = new Set(v === 'all' ? trayItems(s.evId, s.day).map(i => i.id) : []); return renderSheet(); }
@@ -1758,6 +1858,10 @@ async function onTap(a, v, evId, el) {
     case 'gback': s.view = null; renderSheet(); return;
   }
 }
+// v2.5: remembered for a problem report, before the tap changes the screen
+document.addEventListener('click', e => { try { const w = tapWords(e.target); if (w) noteTap(w); } catch (er) { /* never blocks a tap */ } }, true);
+window.addEventListener('error', e => { if (e.message) noteTap('Error: ' + e.message + (e.lineno ? ' (line ' + e.lineno + ')' : '')); });
+window.addEventListener('unhandledrejection', e => noteTap('Error: ' + ((e.reason && e.reason.message) || e.reason)));
 document.addEventListener('click', e => {
   // iPhone: open the Google Maps app itself (a web link from a home-screen app stays in the browser);
   // if the app is not installed, Google Maps opens in the browser after a moment.
@@ -1783,7 +1887,8 @@ document.addEventListener('click', e => {
 document.addEventListener('input', e => {
   const s = S.sheet; if (!s) return;
   const id = e.target.id, val = e.target.value;
-  if (id === 'txt') s.note = val; else if (id === 'inv') s.invoice = val; else if (id === 'cnote') s.crewNote = val;
+  if (id === 'txt') { s.note = val; if (s.type === 'report') S.reportDraft = val; }   // a report closed by accident keeps its words
+  else if (id === 'inv') s.invoice = val; else if (id === 'cnote') s.crewNote = val;
   else if (id === 'cdetail') s.detail = val; else if (id === 'casked') s.asked = val; else if (id === 'docTxt') s.other = val;
 });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'roomTxt') { e.preventDefault(); onTap(S.sheet && S.sheet.type === 'tray' ? 'troomtyped' : 'roomtyped'); } });
@@ -1853,6 +1958,7 @@ setInterval(() => checkHere(), 30000);
     S.myRooms = (await kvGet('myRooms')) || [];
     S.pc = (await kvGet('pc')) || {};
     S.odd = (await kvGet('odd')) || null;
+    S.taps = ((await kvGet('taps')) || []).concat(S.taps || []).slice(-TAPS_KEPT);
     const c = await kvGet('day:' + S.day);
     if (c) { S.data = c.data; S.at = c.at; }
     // photos held by an older version (room question) go with no room; tray photos wait for Send (v2.0)
