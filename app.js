@@ -162,7 +162,7 @@ async function loadDay(day, prefetch) {
       const e = new Error('Google sent an incomplete answer'); e.odd = true; throw e;
     }
     S.oddTries = 0;
-    S.meta ={ user: j.user, owner: j.owner, minDay: j.minDay, maxDay: j.maxDay, rooms: j.rooms || [], reasons: j.reasons || [], needs: j.needs || [], crews: j.crews || [] };
+    S.meta ={ user: j.user, owner: j.owner, minDay: j.minDay, maxDay: j.maxDay, rooms: j.rooms || [], reasons: j.reasons || [], needs: j.needs || [], crews: j.crews || [], find: !!j.find };
     await kvSet('meta', S.meta);
     await kvSet(dk(j.day, as), { data: j, at: Date.now() });
     if (S.as === as) {
@@ -1288,7 +1288,7 @@ function renderMain() {
         : `<div class="row"><b>${esc(t12(e.start))}${e.end ? ' – ' + esc(t12(e.end)) : ''}</b> ${esc(e.title)}${e.where ? ' · <a data-map="' + esc(e.where) + '" href="' + esc(mapsLink(e.where)) + '" target="_blank" rel="noopener">' + esc(e.where) + '</a>' : ''}</div>`;
     });
   }
-  if (isToday && v) h += '<button class="nearbyB findB" data-a="find">🔎 Find more work</button>';
+  if (isToday && v && S.meta.find) h += '<button class="nearbyB findB" data-a="find">🔎 Find more work</button>';
   const sentToday = S.log.filter(l => ymd(new Date(l.t)) === t);
   if (!S.as) h += `<details class="sent"${S.openLog ? ' open' : ''}><summary>Sent today: ${sentToday.length} ✓</summary>${sentToday.length ? sentToday.map(l => `<div>${esc(clock(l.t))} - ${esc(l.d)}</div>`).join('') : '<div>Nothing sent yet today.</div>'}</details>`;
   h += `<button class="bigt" data-a="bigtext">Aa Large text: ${S.bigText ? 'On' : 'Off'}</button>`;
@@ -1595,7 +1595,7 @@ async function loadFind(s, key) {
   try {
     const j = await api('find', {}, 60000);
     if (!Array.isArray(j.jobs)) throw new Error('Google sent an incomplete answer');
-    s.data = { jobs: j.jobs, shop: j.shop, unread: j.unread || [], at: j.at || Date.now() }; s.err = '';
+    s.data = { jobs: j.jobs, shop: j.shop, unread: j.unread || [], testing: !!j.testing, at: j.at || Date.now() }; s.err = '';
     kvSet(key || 'find:' + s.as, s.data);
   } catch (e) { s.err = navigator.onLine === false ? 'No signal' : String(e.message || e); }
   s.loading = false;
@@ -1629,6 +1629,7 @@ function findBody(s) {
   if (words.length) list = list.filter(j => { const hay = [j.title, j.where, j.crew].concat(j.lines).join(' ').toLowerCase(); return words.every(w => hay.includes(w)); });
   else list = list.filter(j => j.ready.ok);
   list.sort((a, b) => (a.mi == null) - (b.mi == null) || a.mi - b.mi || (a.date < b.date ? -1 : 1));
+  if (d.testing && !s.as) h += '<div class="flag">Test mode: only jobs that start with TEST can be moved. Search "test" to find them.</div>';
   if (from.note) h += `<div class="meta">${esc(from.note)}</div>`;
   if ((d.unread || []).length) h += `<div class="flag">Google could not read: ${esc(d.unread.join(', '))}. Some jobs may be missing.</div>`;
   h += `<div class="meta">${words.length ? plural(list.length, 'job') + ' found' : 'Nearest first · ' + plural(list.length, 'job') + ' ready'}${!words.length && notIn ? ` · ${notIn} waiting on materials (search to see them)` : ''} · straight-line miles${s.loading ? ' · updating…' : ''}</div>`;
@@ -1659,7 +1660,7 @@ function findCard(j, d) {
     ${j.where ? `<a class="where" data-map="${esc(j.where)}" href="${esc(mapsLink(j.where))}" target="_blank" rel="noopener">📍 ${esc(j.where)}</a>` : ''}
     ${J && J.main ? `<div class="nbc"><b>${esc(J.main.name)}</b> ${J.main.phones.map(callLink).join(' ')}</div>` : ''}
     ${fold('fw:' + j.id, 'All job details', `<div class="lines">${crewLines(j.lines).map(l => '<div>' + withCalls(l) + '</div>').join('')}</div>`)}
-    ${S.as ? '' : `<button class="fwcall" data-a="fcall" data-ev="${esc(j.id)}">I called - tap the result</button>`}
+    ${S.as || (d.testing && !j.test) ? '' : `<button class="fwcall" data-a="fcall" data-ev="${esc(j.id)}">I called - tap the result</button>`}
   </div>`;
 }
 /** Today's stops still open that the new time runs into. */
