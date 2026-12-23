@@ -1,9 +1,9 @@
-// AGM Crew App v2.7 (12/23/2026) - the phone page. v2.6 12/22/2026, v2.5 12/21/2026, v2.4.1 12/16/2026, v2.4 12/15/2026, v2.3.1 12/15/2026, v2.3 12/14/2026, v2.2 12/12/2026, v2.1 12/9/2026, v2.0 12/7/2026, v1.0 12/5/2026.
+// AGM Crew App v2.8 (12/23/2026) - the phone page. v2.7 12/23/2026, v2.6 12/22/2026, v2.5 12/21/2026, v2.4.1 12/16/2026, v2.4 12/15/2026, v2.3.1 12/15/2026, v2.3 12/14/2026, v2.2 12/12/2026, v2.1 12/9/2026, v2.0 12/7/2026, v1.0 12/5/2026.
 // Every tap is saved on the phone first and sent in the background. Anything not sent yet is
 // finished the next time the app is opened. An item leaves the phone only after Google confirms it.
 'use strict';
 
-const VERSION = '2.7';
+const VERSION = '2.8';
 const DOCS = ['Measure sheet', 'Road copy', 'Other'];   // what a scan is (v2.0 - replaces the paperwork photo buttons)
 const UNDO_MS = window.__agmUndo || 5000;   // Undo window: a tap waits this long on the phone before it is sent (Colby 12/7)
 const P = new URLSearchParams(location.search);
@@ -162,7 +162,7 @@ async function loadDay(day, prefetch) {
       const e = new Error('Google sent an incomplete answer'); e.odd = true; throw e;
     }
     S.oddTries = 0;
-    S.meta ={ user: j.user, owner: j.owner, minDay: j.minDay, maxDay: j.maxDay, rooms: j.rooms || [], reasons: j.reasons || [], needs: j.needs || [], crews: j.crews || [], find: !!j.find };
+    S.meta ={ user: j.user, owner: j.owner, minDay: j.minDay, maxDay: j.maxDay, rooms: j.rooms || [], reasons: j.reasons || [], needs: j.needs || [], crews: j.crews || [], find: !!j.find, newq: !!j.newq };
     await kvSet('meta', S.meta);
     await kvSet(dk(j.day, as), { data: j, at: Date.now() });
     if (S.as === as) {
@@ -217,6 +217,7 @@ function applyItem(data, it, pending) {
   if (!ev) return;
   ev.pend = ev.pend || {};
   if (it.type === 'photo') {
+    if (it.nq) return;   // a new quote's photos are not this job's (v2.8)
     if (pending && it.tray) { ev.pend.tray = (ev.pend.tray || 0) + 1; return; }   // in the tray: not sent until Send (Colby 12/7)
     if (pending) { ev.pend.photos = (ev.pend.photos || 0) + 1; if (!it.room && !it.hold && !it.pdf) ev.pend.noRoom = (ev.pend.noRoom || 0) + 1; }
     else { ev.photos = (ev.photos || 0) + 1; if (!it.room && !it.pdf) ev.noRoom = (ev.noRoom || 0) + 1; }
@@ -241,6 +242,9 @@ function applyItem(data, it, pending) {
   } else if (it.kind === 'note') {
     ev.notes = (ev.notes || 0) + 1;
     if (pending) ev.pend.notes = (ev.pend.notes || 0) + 1;
+  } else if (it.kind === 'newquote') {
+    ev.newq = ev.newq || [];
+    if (!ev.newq.some(q => q.what.toLowerCase() === it.what.toLowerCase())) ev.newq.push({ what: it.what, measured: it.measured === 'yes' ? 'All measured' : 'Needs a measure visit', pend: pending });
   } else if (it.kind === 'room') {
     if (!it.photoIds || !it.photoIds.length) ev.noRoom = 0; else ev.noRoom = Math.max(0, (ev.noRoom || 0) - it.photoIds.length);
   }
@@ -367,14 +371,16 @@ function insertSeg(seg, newBuf) {
 
 /* Photos go into a tray first (Colby 12/7): pick a room for each one, remove any, add more, then Send.
    Nothing uploads until Send. A tray left unsent stays on the phone and shows on the job. */
-async function addPhotos(ev, files) {
+async function addPhotos(ev, files, nq) {   // nq: the new quote they are for (v2.8), else the job's own tray
   const list = Array.from(files || []);
   if (!list.length) return;
   const b = base(ev), tapped = new Date().toISOString();
-  let s = S.sheet && S.sheet.type === 'tray' && S.sheet.evId === ev.id ? S.sheet : null;
+  let s = S.sheet && S.sheet.type === (nq ? 'nq' : 'tray') && S.sheet.evId === ev.id ? S.sheet : null;
+  if (nq && !s) s = openNewQuote(ev);
   if (!s) { s = { type: 'tray', evId: ev.id, title: ev.title, day: S.day, sel: new Set(), ready: 0, total: 0 }; openSheet(s); }
   s.total += list.length;
-  renderSheet();
+  const draw = () => { if (nq) nqPhotosDraw(s); else renderSheet(); };   // the form keeps the keyboard up while photos get ready
+  draw();
   let bad = 0;
   for (let n = 0; n < list.length; n++) {
     const f = list[n];
@@ -390,17 +396,17 @@ async function addPhotos(ev, files) {
         taken = exifRead(orig).taken || exifTime(f.lastModified ? new Date(f.lastModified) : new Date());
       }
       const it = Object.assign({ id: uid(), type: 'photo', room: '', hold: true, tray: true, taken,
-        size: out.byteLength, kb: Math.round(out.byteLength / 1024), tapped, tries: 0, next: 0, url: '', fileId: '', linkN: 0, started: false }, b);
+        size: out.byteLength, kb: Math.round(out.byteLength / 1024), tapped, tries: 0, next: 0, url: '', fileId: '', linkN: 0, started: false }, b, nq ? { nq } : {});
       await photoPut(it, out);
-      s.sel.add(it.id);
+      if (!nq) s.sel.add(it.id);
     } catch (e) { bad++; }
     s.ready++;
     await refreshQ();
-    if (S.sheet === s) renderSheet(); else render();
+    if (S.sheet === s) draw(); else render();
   }
   if (bad) toast(plural(bad, 'photo') + ' could not be read - please pick ' + (bad === 1 ? 'it' : 'them') + ' again');
 }
-const trayItems = (evId, day) => S.q.filter(i => i.type === 'photo' && i.tray && i.eventId === evId && i.day === (day || S.day));
+const trayItems = (evId, day) => S.q.filter(i => i.type === 'photo' && i.tray && !i.nq && i.eventId === evId && i.day === (day || S.day));
 async function trayUrl(id) {
   if (S.urls.has(id)) return S.urls.get(id);
   const buf = await bGet(id);
@@ -424,6 +430,7 @@ function trayHtml(s) {
   h += `<div class="pick">${rooms.map(r => `<button data-a="troom" data-v="${esc(r)}"${nSel ? '' : ' disabled'}>${esc(r)}</button>`).join('')}<button data-a="troom" data-v=""${nSel ? '' : ' disabled'}>No room</button></div>`;
   h += `<div class="typed"><input type="text" id="roomTxt" placeholder="Other room" maxlength="30" autocomplete="off"><button data-a="troomtyped"${nSel ? '' : ' disabled'}>Use</button></div>`;
   h += `<div class="btns two"><label class="btn alt">📷 Take more<input type="file" accept="image/*" capture="environment" data-ev="${esc(s.evId)}"></label><label class="btn alt">🖼️ Add more<input type="file" accept="image/*" multiple data-ev="${esc(s.evId)}"></label></div>`;
+  if (S.meta.newq && items.length && s.ready >= s.total) h += `<button class="link" data-a="nqfromtray" data-ev="${esc(s.evId)}">Not for this job? Move ${nSel && nSel < items.length ? 'the ' + plural(nSel, 'picked photo') : items.length === 1 ? 'it' : 'them'} to a New quote</button>`;
   h += `<div class="actions"><button class="alt" data-a="cancel">Later</button><button data-a="tsend"${items.length && s.ready >= s.total ? '' : ' disabled'}>Send ${items.length ? plural(items.length, 'photo') : ''}</button></div>`;
   setTimeout(() => items.forEach(i => { if (!S.urls.has(i.id)) trayUrl(i.id).then(u => { const im = document.querySelector('#sheet img[data-u="' + i.id + '"]'); if (im && u) im.src = u; }); }), 0);
   return h;
@@ -441,12 +448,115 @@ async function traySend(s) {
 async function roomLater(evId, room) {
   await refreshQ();
   let sentAlready = false;
-  for (const it of S.q.filter(i => i.type === 'photo' && i.day === S.day && i.eventId === evId && !i.room && !i.hold)) {
+  for (const it of S.q.filter(i => i.type === 'photo' && i.day === S.day && i.eventId === evId && !i.room && !i.hold && !i.nq)) {
     if (!it.url && !it.fileId) { it.room = room; await qPut(it); } else sentAlready = true;
   }
   const ev = evById(evId);
   if (ev && ((S.data && ((S.data.events || []).find(e => e.id === evId) || {}).noRoom) || sentAlready)) await addItem(ev, { kind: 'room', room, photoIds: [] });
   await refreshQ(); render(); pump();
+}
+
+/* ---------- New quote (v2.8, Colby 12/23) ----------
+   On a scheduled job the customer asks for something else to be priced. Its photos and scans are kept apart from the
+   job's own (they carry nq), Google puts them in their own NEW QUOTE folder, and Colby gets an email. What he typed is
+   kept on the phone as a draft until Send, so a call or a closed app loses nothing. */
+const NQ_ASKED = ['Customer on the ticket', 'Homeowner or tenant', 'Someone else'];
+const cleanName = v => String(v || '').replace(/[\/\\:*?"<>|]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 30).trim();   // the same rule as Google's side
+const nqItems = id => S.q.filter(i => i.type === 'photo' && i.tray && i.nq === id);
+const nqKey = (evId, day) => (day || S.day) + '|' + evId;
+/** The unsent new quote on a job, if there is one (also when only its photos are left on the phone). */
+function nqDraft(evId, day) {
+  const d = (S.nqd || {})[nqKey(evId, day)];
+  if (d && (d.what || d.note || d.who || d.measured || d.asked || nqItems(d.id).length)) return d;
+  const p = S.q.find(i => i.type === 'photo' && i.tray && i.nq && i.eventId === evId && i.day === (day || S.day));
+  return p ? { id: p.nq } : null;
+}
+function nqKeep(s) {
+  S.nqd = S.nqd || {};
+  S.nqd[nqKey(s.evId, s.day)] = { id: s.id, what: s.what, measured: s.measured, asked: s.asked, who: s.who, note: s.note };
+  return kvSet('nqd', S.nqd).catch(() => {});
+}
+function nqDrop(s) { if (S.nqd) delete S.nqd[nqKey(s.evId, s.day)]; return kvSet('nqd', S.nqd || {}).catch(() => {}); }
+function openNewQuote(ev) {
+  const d = nqDraft(ev.id) || {};
+  const s = { type: 'nq', evId: ev.id, title: ev.title, day: S.day, id: d.id || uid(), what: d.what || '', measured: d.measured || '', asked: d.asked || '', who: d.who || '', note: d.note || '',
+    sent: (ev.newq || []).map(q => q.what), ready: 0, total: 0 };
+  openSheet(s);
+  return s;
+}
+function nqPhotosHtml(s) {
+  const items = nqItems(s.id);
+  let h = s.ready < s.total ? `<div class="prog">Getting photos ready: ${s.ready} of ${s.total}…</div>` : '';
+  if (items.length) h += '<div class="tray">' + items.map(i => `<div class="ti">${i.pdf ? `<span class="tpick nqdoc">📄<span class="troom">${esc(i.room)}</span></span>` : `<span class="tpick"><img data-u="${esc(i.id)}" alt="" src="${esc(S.urls.get(i.id) || '')}"></span>`}<button class="tdel" data-a="nqdel" data-v="${esc(i.id)}" aria-label="Remove">✕</button></div>`).join('') + '</div>';
+  setTimeout(() => items.forEach(i => { if (!i.pdf && !S.urls.has(i.id)) trayUrl(i.id).then(u => { const im = document.querySelector('#sheet img[data-u="' + i.id + '"]'); if (im && u) im.src = u; }); }), 0);
+  return h;
+}
+/** Only the photos are redrawn, so the keyboard stays up while he types. */
+function nqPhotosDraw(s) {
+  if (S.sheet !== s) return;
+  if (picking()) { S.dirtySheet = true; return; }
+  const box = $('#nqph'), send = $('#nqsend');
+  if (!box) return renderSheet();
+  box.innerHTML = nqPhotosHtml(s);
+  if (send) send.disabled = s.ready < s.total;
+}
+function nqHtml(s) {
+  const other = s.asked && s.asked !== NQ_ASKED[0], press = (list, v, act) => list.map(([k, w]) => `<button data-a="${act}" data-v="${esc(k)}" aria-pressed="${v === k}">${esc(w)}</button>`).join('');
+  return `<h3>➕ New quote</h3><div class="sub">Asked for while on: ${esc(s.title)}<br>For something that is <b>not on this ticket</b>. The photos stay apart from this job and Colby gets an email. Close out this job as usual.</div>
+    <label class="lb" for="nqwhat">What is it for?</label><input type="text" id="nqwhat" placeholder="e.g. Front porch, Guest bath mirror" maxlength="30" value="${esc(s.what)}" autocomplete="off" autocapitalize="sentences">
+    ${s.sent.length ? `<div class="hint">Already sent from this job - tap to add to it:</div><div class="pick">${s.sent.map(w => `<button data-a="nqname" data-v="${esc(w)}" aria-pressed="${s.what === w}">${esc(w)}</button>`).join('')}</div>` : ''}
+    <label class="lb">Photos and measure sheet</label>
+    <div class="btns two nqb"><label class="btn alt cam">📷 Take photo<input type="file" accept="image/*" capture="environment" data-ev="${esc(s.evId)}" data-nq="${esc(s.id)}"></label><label class="btn alt">🖼️ Add photos<input type="file" accept="image/*" multiple data-ev="${esc(s.evId)}" data-nq="${esc(s.id)}"></label>
+    <button class="alt wide" data-a="nqscan">📄 Scan the measure sheet</button></div>
+    <div id="nqph">${nqPhotosHtml(s)}</div>
+    <label class="lb">Is it measured?</label><div class="pick two">${press([['yes', 'All measured'], ['visit', 'Needs a measure visit']], s.measured, 'nqmeas')}</div>
+    <label class="lb">Who asked for it?</label><div class="pick">${press(NQ_ASKED.map(a => [a, a]), s.asked, 'nqask')}</div>
+    ${other ? `<input type="text" id="nqwho" placeholder="Name and phone number" maxlength="120" value="${esc(s.who)}" autocomplete="off">` : ''}
+    <label class="lb" for="txt">Notes <span class="pl">(sizes, glass type, what they want - no prices)</span></label><textarea id="txt" class="short" maxlength="2000">${esc(s.note)}</textarea>${TALK}
+    <div class="actions"><button class="alt" data-a="nqlater">Later</button><button id="nqsend" data-a="nqsend"${s.ready < s.total ? ' disabled' : ''}>Send</button></div>
+    ${nqDraft(s.evId, s.day) ? '<button class="link danger" data-a="nqdiscard">Throw this new quote away</button>' : ''}`;
+}
+async function nqSend(s) {
+  if (s.ready < s.total) return;
+  let what = cleanName(s.what);
+  if (!what) { toast('Type what the new quote is for'); return; }
+  what = s.sent.find(w => w.toLowerCase() === what.toLowerCase()) || what.charAt(0).toUpperCase() + what.slice(1);
+  if (!s.measured) { toast('Tap All measured or Needs a measure visit'); return; }
+  if (!s.asked) { toast('Tap who asked for it'); return; }
+  const other = s.asked !== NQ_ASKED[0];
+  if (other && !s.who.trim()) { toast('Type their name and phone number'); return; }
+  await refreshQ();
+  const items = nqItems(s.id), ev = evById(s.evId);
+  if (s.measured === 'yes' && !items.length && !s.note.trim()) { toast('Add the measure sheet, or type the sizes in the notes'); return; }
+  if (!ev || S.day !== s.day || S.sheet !== s) return;
+  const scans = items.filter(i => i.pdf).length;
+  const op = Object.assign({ id: s.id, type: 'op', kind: 'newquote', what, measured: s.measured, asked: s.asked, who: other ? s.who.trim() : '', note: s.note.trim(),
+    photos: items.length - scans, scans, tapped: new Date().toISOString(), tries: 0, next: 0 }, base(ev));
+  closeSheet();
+  await tx('q', 'readwrite', t => {   // all together: the phone never holds half of it
+    const q = t.objectStore('q'); q.put(op);
+    items.forEach(i => q.put(Object.assign(i, { tray: false, hold: false, nqWhat: what })));
+  });
+  await nqDrop(s);
+  items.forEach(i => dropUrl(i.id));
+  await refreshQ(); render();
+  toast('New quote saved' + (navigator.onLine === false ? ' - it sends when you have signal' : ' - sending to Colby'));
+  pump();
+}
+async function nqDiscard(s) {
+  for (const i of nqItems(s.id)) { await qDel(i.id); dropUrl(i.id); }
+  await nqDrop(s);
+  if (S.sheet === s) closeSheet();
+  await refreshQ(); render();
+}
+/** Photos taken with the job's own button that belong to a new quote: the picked ones, or all of them. */
+async function nqFromTray(ev, s) {
+  const all = trayItems(ev.id), some = all.filter(i => s.sel.has(i.id)), id = (nqDraft(ev.id) || {}).id || uid();
+  for (const i of some.length ? some : all) { i.nq = id; i.room = ''; await qPut(i); }
+  S.nqd = S.nqd || {};
+  if (!S.nqd[nqKey(ev.id)]) S.nqd[nqKey(ev.id)] = { id };
+  await refreshQ(); render();
+  openNewQuote(ev);
 }
 
 /* ---------- Scan (Colby 12/7): the camera, then crop, straighten and clean like a scanner -> one PDF ---------- */
@@ -608,10 +718,10 @@ async function scanPage(img, corners) {
   if (!blob) throw new Error('could not save the page');
   return { buf: await readBuf(blob), w: W, h: H, gray: false };
 }
-async function openScan(ev) {
+async function openScan(ev, nq) {
   const J = (() => { try { return parseJob(ev.lines || [], {}); } catch (e) { return null; } })();
   const measure = ev.kind === 'Measure' || (J && /MEASURE|ASSESS|ESTIMATE/.test(J.type || ''));
-  openSheet({ type: 'scan', evId: ev.id, title: ev.title, day: S.day, pages: [], step: 'list', doc: measure ? 'Measure sheet' : 'Road copy', other: '', measure, busy: false });
+  openSheet({ type: 'scan', evId: ev.id, title: ev.title, day: S.day, pages: [], step: 'list', nq: nq || '', doc: nq || measure ? 'Measure sheet' : 'Road copy', other: '', measure, busy: false });
 }
 /** A picture for the scan: find the paper, then let the man move the corners. */
 async function scanShot(s, file) {
@@ -658,10 +768,10 @@ function scanHtml(s) {
   else h += `<div class="tray">${s.pages.map((p, i) => `<div class="ti on"><span class="tpick"><img data-pg="${esc(p.id)}" alt=""><span class="troom">Page ${i + 1}${p.plain ? ' (photo)' : ''}</span></span><button class="tdel" data-a="scandel" data-v="${esc(p.id)}" aria-label="Remove">✕</button></div>`).join('')}</div>`;
   h += `<div class="btns two"><label class="btn${s.pages.length ? ' alt' : ''}">📷 ${s.pages.length ? 'Add a page' : 'Take the picture'}<input type="file" accept="image/*" capture="environment" data-scan="${esc(s.evId)}"></label><label class="btn alt">🖼️ From photos<input type="file" accept="image/*" data-scan="${esc(s.evId)}"></label></div>`;
   if (s.pages.length) {
-    h += `<label class="lb">What is it?</label><div class="pick">${DOCS.map(d => `<button data-a="scandoc" data-v="${esc(d)}" aria-pressed="${s.doc === d}">${esc(d)}</button>`).join('')}</div>`;
+    h += `<label class="lb">What is it?</label><div class="pick">${DOCS.filter(d => !s.nq || d !== 'Road copy').map(d => `<button data-a="scandoc" data-v="${esc(d)}" aria-pressed="${s.doc === d}">${esc(d)}</button>`).join('')}</div>`;
     if (s.doc === 'Other') h += `<input type="text" id="docTxt" placeholder="What is it? e.g. HOA approval" maxlength="30" value="${esc(s.other)}" autocomplete="off">`;
   }
-  h += `<div class="actions"><button class="alt" data-a="cancel">Cancel</button><button data-a="scansend"${s.pages.length ? '' : ' disabled'}>Send ${s.pages.length ? plural(s.pages.length, 'page') : ''}</button></div>`;
+  h += `<div class="actions"><button class="alt" data-a="${s.nq ? 'nqback' : 'cancel'}">${s.nq ? 'Back' : 'Cancel'}</button><button data-a="scansend"${s.pages.length ? '' : ' disabled'}>${s.nq ? 'Add to the new quote' : 'Send'} ${s.pages.length ? plural(s.pages.length, 'page') : ''}</button></div>`;
   setTimeout(() => s.pages.forEach(p => {
     const im = document.querySelector('#sheet img[data-pg="' + p.id + '"]');
     if (im && !im.src && typeof Blob !== 'undefined' && URL.createObjectURL) { p.url = p.url || URL.createObjectURL(new Blob([p.buf], { type: 'image/jpeg' })); im.src = p.url; }
@@ -674,12 +784,13 @@ async function scanSend(s) {
   const ev = evById(s.evId);
   if (!ev) { closeSheet(); return; }
   const pdf = pdfFromJpegs(s.pages);
-  const it = Object.assign({ id: uid(), type: 'photo', pdf: true, mime: 'application/pdf', room: doc, hold: false, tray: false, taken: exifTime(new Date()),
-    size: pdf.byteLength, kb: Math.round(pdf.byteLength / 1024), tapped: new Date().toISOString(), tries: 0, next: 0, url: '', fileId: '', linkN: 0, started: false }, base(ev));
+  const it = Object.assign({ id: uid(), type: 'photo', pdf: true, mime: 'application/pdf', room: doc, hold: !!s.nq, tray: !!s.nq, taken: exifTime(new Date()),
+    size: pdf.byteLength, kb: Math.round(pdf.byteLength / 1024), tapped: new Date().toISOString(), tries: 0, next: 0, url: '', fileId: '', linkN: 0, started: false }, base(ev), s.nq ? { nq: s.nq } : {});
   if (S.sheet === s) closeSheet();
   await photoPut(it, pdf);
   s.pages.forEach(p => { if (p.url) try { URL.revokeObjectURL(p.url); } catch (e) { /* fine */ } });
   await refreshQ(); render();
+  if (s.nq) { const e2 = evById(s.evId); if (e2) openNewQuote(e2); return; }   // back to the form; nothing goes until Send
   toast(doc + ' scan (' + plural(s.pages.length, 'page') + ') sending - safe to leave the app');
   pump();
 }
@@ -749,6 +860,7 @@ function itemName(it) {
   if (it.kind === 'note') return it.ntype === 'Job' ? 'Job note' : 'Note to the office';
   if (it.kind === 'call') return 'Call: ' + (CALLS.find(c => c.v === it.result) || {}).label;
   if (it.kind === 'moveback') return 'Undo the move to today';
+  if (it.kind === 'newquote') return 'New quote: ' + it.what;
   return 'Room ' + it.room + ' on photos';
 }
 async function logSent(it) {
@@ -907,12 +1019,12 @@ async function getLinks() {
   const need = (await qAll()).filter(i => i.type === 'photo' && !i.hold && !i.url && !i.fileId && (i.next || 0) <= Date.now());
   if (!need.length) return;
   const groups = {};
-  need.forEach(p => { const k = p.day + '|' + p.eventId; (groups[k] = groups[k] || []).push(p); });
+  need.forEach(p => { const k = p.day + '|' + p.eventId + '|' + (p.nqWhat || ''); (groups[k] = groups[k] || []).push(p); });
   for (const k of Object.keys(groups)) {
     const g = groups[k].sort((a, b) => (a.tapped + a.id < b.tapped + b.id ? -1 : 1)).slice(0, 20);
     try {
       const j = await api('links', {
-        day: g[0].day, eventId: g[0].eventId, ticket: g[0].ticket, job: g[0].job, origin: location.origin,
+        day: g[0].day, eventId: g[0].eventId, ticket: g[0].ticket, job: g[0].job, newq: g[0].nqWhat || undefined, origin: location.origin,
         photos: g.map(p => ({ id: p.id, size: p.size, room: p.room, taken: p.taken, kb: p.kb, fresh: !!p.fresh, tapped: p.tapped, pdf: !!p.pdf }))
       });
       for (const l of j.links || []) {
@@ -1205,6 +1317,8 @@ function card(ev, isToday, isPast) {
   if (nph) chips.push(`<span class="chip">${plural(nph, 'photo')}${p.photos ? ' (' + p.photos + ' sending)' : ''}</span>`);
   if (ev.notes) chips.push(`<span class="chip">${plural(ev.notes, 'office note')}${p.notes ? ' …' : ''}</span>`);
   if (!ev.hasFolder) chips.push('<span class="chip">No photo folder</span>');
+  (ev.newq || []).forEach(q => chips.push(`<span class="chip">New quote: ${esc(q.what)}${q.pend ? ' …' : ' ✓'}</span>`));
+  const nqd = S.as ? null : nqDraft(ev.id);
   const noRoom = (ev.noRoom || 0) + (p.noRoom || 0);
   const future = !isToday && !isPast;
   const fileBtns = `<label class="btn alt cam">📷 Take photo<input type="file" accept="image/*" capture="environment" data-ev="${esc(ev.id)}"></label>
@@ -1217,6 +1331,7 @@ function card(ev, isToday, isPast) {
     ${contactBox(ev)}
     ${crewNotesBox(ev)}
     ${p.tray && !S.as ? `<button class="traynote" data-a="tray" data-ev="${esc(ev.id)}">📤 ${plural(p.tray, 'photo')} not sent yet - tap to finish and Send</button>` : ''}
+    ${nqd ? `<button class="traynote" data-a="newq" data-ev="${esc(ev.id)}">➕ New quote${nqd.what ? ' "' + esc(nqd.what) + '"' : ''} not sent yet - tap to finish and Send</button>` : ''}
     ${chips.length ? `<div class="chips">${chips.join('')}</div>` : ''}
     ${S.as ? (future ? '' : roLine(ev)) : `<div class="btns">
       ${future ? '' : timeBtn(ev, 'in', isToday) + timeBtn(ev, 'out', isToday)}
@@ -1224,6 +1339,7 @@ function card(ev, isToday, isPast) {
       ${fileBtns}
       <button class="alt" data-a="jnote" data-ev="${esc(ev.id)}">📝 Job note</button>
       <button class="alt wide" data-a="note" data-ev="${esc(ev.id)}">✉️ Note for the office</button>
+      ${S.meta.newq ? `<button class="alt wide" data-a="newq" data-ev="${esc(ev.id)}">➕ New quote<br><small>they want something else priced</small></button>` : ''}
     </div>`}
     ${noRoom && !S.as ? `<button class="link" data-a="roomlater" data-ev="${esc(ev.id)}">${plural(noRoom, 'photo')} ${noRoom === 1 ? 'has' : 'have'} no room - add one</button>` : ''}
     ${ev.movedFrom && isToday && !S.as && !ev.tin && !ev.close ? `<button class="link" data-a="fback" data-ev="${esc(ev.id)}">Moved up from ${esc(dayLabel(ev.movedFrom))} - undo the move</button>` : ''}
@@ -1263,7 +1379,7 @@ function onFiles(inp) {
     return;
   }
   const ev = evById(inp.dataset.ev);
-  if (ev) addPhotos(ev, files).catch(err => toast('Problem with photos: ' + (err.message || err)));
+  if (ev) addPhotos(ev, files, inp.dataset.nq).catch(err => toast('Problem with photos: ' + (err.message || err)));
 }
 /** v2.1 (Colby 12/9): the screen sometimes sat shifted to the left - it always snaps back to the left edge. */
 function snapX() { if (window.scrollX) { try { window.scrollTo(0, window.scrollY); } catch (e) { /* fine */ } } }
@@ -1863,6 +1979,7 @@ function renderSheet() {
   else if (s.type === 'gallery') h = galleryHtml(s);
   else if (s.type === 'tray') h = trayHtml(s);
   else if (s.type === 'scan') h = scanHtml(s);
+  else if (s.type === 'nq') h = nqHtml(s);
   else if (s.type === 'room') {   // a room for photos already sent with no room
     const rooms = S.meta.rooms.concat((S.myRooms || []).filter(r => !S.meta.rooms.includes(r)));
     h = `<h3>Which room?</h3><div class="sub">${esc(s.title)}<br>For the photos that have no room.</div>
@@ -1899,7 +2016,7 @@ window.addEventListener('popstate', () => { if (S.open) backToList(); });
 async function onTap(a, v, evId, el) {
   const ev = evId ? evById(evId) : null;
   const s = S.sheet;
-  if (S.as && /^(tin|tout|tedit|close|note|jnote|roomlater|scan|tray)$/.test(a)) { toast('Crew tabs are read only'); return; }
+  if (S.as && /^(tin|tout|tedit|close|note|jnote|roomlater|scan|tray|newq)$/.test(a)) { toast('Crew tabs are read only'); return; }
   switch (a) {
     case 'prev': S.open = null; return goDay(shiftDay(S.day, -1));
     case 'next': S.open = null; return goDay(shiftDay(S.day, 1));
@@ -2044,6 +2161,20 @@ async function onTap(a, v, evId, el) {
     }
     case 'tsend': return traySend(s);
     case 'scan': if (ev) return openScan(ev); return;
+    case 'newq': if (ev) openNewQuote(ev); return;
+    case 'nqfromtray': if (ev) return nqFromTray(ev, s); return;
+    case 'nqname': s.what = v; nqKeep(s); return renderSheet();
+    case 'nqmeas': s.measured = v; nqKeep(s); return renderSheet();
+    case 'nqask': s.asked = v; nqKeep(s); return renderSheet();
+    case 'nqdel': { await qDel(v); dropUrl(v); await refreshQ(); render(); return nqPhotosDraw(s); }
+    case 'nqscan': { const e2 = evById(s.evId); if (e2) return openScan(e2, s.id); return; }
+    case 'nqback': { const e2 = evById(s.evId); closeSheet(); if (e2) openNewQuote(e2); return; }
+    case 'nqlater': closeSheet(); render(); return;
+    case 'nqsend': return nqSend(s);
+    case 'nqdiscard': {
+      if (!s.sure) { s.sure = true; el.textContent = 'Tap again to throw it away' + (nqItems(s.id).length ? ', photos too' : ''); return; }
+      return nqDiscard(s);
+    }
     case 'scanuse': return scanUse(s);
     case 'scanredo': { if (s.cur) try { URL.revokeObjectURL(s.cur.url); } catch (e) { /* fine */ } s.cur = null; s.step = 'list'; return renderSheet(); }
     case 'scandel': { s.pages = s.pages.filter(p => p.id !== v); return renderSheet(); }
@@ -2089,7 +2220,7 @@ document.addEventListener('click', e => {
     setTimeout(() => { if (!left && document.visibilityState === 'visible') window.open(mapsLink(q), '_blank'); }, 1500);
     return;
   }
-  if (e.target.id === 'sheet') { closeSheet(); return; }   // tapped outside the pane
+  if (e.target.id === 'sheet') { const nq = S.sheet && (S.sheet.type === 'nq' || S.sheet.nq); closeSheet(); if (nq) render(); return; }   // tapped outside the pane
   const el = e.target.closest('[data-a]');
   if (!el || el.disabled) return;
   if (el.tagName === 'SUMMARY') return;
@@ -2104,6 +2235,8 @@ document.addEventListener('input', e => {
   if (id === 'txt') { s.note = val; if (s.type === 'report') S.reportDraft = val; }   // a report closed by accident keeps its words
   else if (id === 'inv') s.invoice = val; else if (id === 'cnote') s.crewNote = val;
   else if (id === 'cdetail') s.detail = val; else if (id === 'casked') s.asked = val; else if (id === 'docTxt') s.other = val;
+  else if (id === 'nqwhat') s.what = val; else if (id === 'nqwho') s.who = val;
+  if (s.type === 'nq') nqKeep(s);
 });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'roomTxt') { e.preventDefault(); onTap(S.sheet && S.sheet.type === 'tray' ? 'troomtyped' : 'roomtyped'); } });
 document.addEventListener('toggle', e => {
@@ -2173,6 +2306,7 @@ setInterval(() => checkHere(), 30000);
     S.pc = (await kvGet('pc')) || {};
     S.odd = (await kvGet('odd')) || null;
     S.fwNo = (await kvGet('fwNo')) || [];
+    S.nqd = (await kvGet('nqd')) || {};
     S.taps = ((await kvGet('taps')) || []).concat(S.taps || []).slice(-TAPS_KEPT);
     const c = await kvGet('day:' + S.day);
     if (c) { S.data = c.data; S.at = c.at; }
