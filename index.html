@@ -137,6 +137,12 @@
   .uplace { font-size:15px; font-weight:600; color:var(--ink); }
   .access { background:var(--warnbg); color:#633806; border-radius:10px; padding:8px 10px; margin-top:10px; font-size:14px; }
   .access .alabel { color:#633806; } .access .alabel + div, .access div + .alabel { margin-top:2px; }
+  /* v2.7: key pickup at another address */
+  .keybox { background:#fff6e0; color:#5c3d00; border:2px solid #e2b866; border-radius:11px; padding:9px 11px; margin-top:10px; font-size:15px; word-break:break-word; }
+  .keybox .alabel { color:#5c3d00; } .keybox .keyp { font-weight:700; }
+  .keybox a.btn { display:block; margin:8px 0 4px; }
+  .keybox + .sub { margin-top:12px; }
+  html.big .keybox { font-size:18px; }
   .chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:9px; }
   .chip { font-size:13px; font-weight:600; border-radius:20px; padding:4px 9px; background:#eef1f5; color:var(--soft); }
   .chip.g { background:var(--okbg); color:var(--ok); }
@@ -282,7 +288,7 @@
 <div id="help"><button data-a="report">⚠ Report an app problem</button></div>
 <div id="sheet" hidden></div>
 <div id="toast" hidden></div>
-<script src="job.js?v=2.6"></script>
-<script src="app.js?v=2.6"></script>
+<script src="job.js?v=2.7"></script>
+<script src="app.js?v=2.7"></script>
 </body>
 </html>

@@ -16,6 +16,28 @@ const CALL_AHEAD_RE = /\bcall(ed)?[- ]?ahead\b|\bcall (them |her |him |us |the c
 // an older event's "Site: his nephew MJ" stays a contact, while "SITE: Camelot By The Sea, Unit 714" is a site line.
 const LABEL_RE = /^(SITE|CONTACT|ALSO|ACCESS|CALL AHEAD|MATERIALS|OFFICE):\s*/;
 
+// KEY PICKUP: [place], [address] - [who], [phone] - [hours] - return key   (v2.7, Colby 12/23): the key is somewhere
+// other than the job. The dash-separated parts after the address can come in any order or be left out.
+const KEY_RE = /^KEY PICK[- ]?UP:\s*/i;
+/** The job's key pickup -> {place, map, notes, back, raw} or null. map is '' when the line has no street address. */
+function keyOf(lines) {
+  const raw = (lines || []).map(l => String(l).trim()).find(l => KEY_RE.test(l));
+  if (!raw) return null;
+  const parts = raw.replace(KEY_RE, '').replace(/\s*\((per|from|ticket)\b[^)]*\)\s*$/i, '').split(/\s+[-–—]\s+/).map(s => s.trim()).filter(Boolean);
+  if (!parts.length) return null;
+  const isBack = p => /^return (the )?key\b/i.test(p);
+  const place = isBack(parts[0]) ? '' : parts[0];
+  let map = '';
+  if (place && !/address needed/i.test(raw)) {
+    const bits = place.split(/,\s*/), street = b => /^\d+(-?[A-Za-z])?\s+\S/.test(b);   // "100 Example Dr", "700-F Example St"
+    const at = bits.map(street).lastIndexOf(true);
+    if (at >= 0) map = bits.slice(at).join(', ');
+    else if (/\s\d+(-?[A-Za-z])?\s+[A-Za-z]/.test(place.replace(PHONE_RE, ' '))) map = place;
+    map = map.replace(/(\b[SN]C(\s+\d{5})?)\b.*$/, '$1');   // nothing after the state and ZIP goes to the map
+  }
+  return { place, map, notes: parts.slice(place ? 1 : 0).filter(p => !isBack(p) && !/^address needed$/i.test(p)), back: parts.some(isBack), raw };
+}
+
 function phonesIn(text) {
   const out = [];
   String(text).replace(PHONE_RE, (m, c, a, b, d, off, whole) => {
@@ -60,7 +82,7 @@ function contactSegments(line) {
 
 /** lines: Block 1 lines; extra: {callAhead:[lines]} from Google's side */
 function parseJob(lines, extra) {
-  const job = { type: '', scope: '', details: [], est: '', materials: [], access: [], callAhead: [], main: null, others: [], hidden: [], crewNotes: [], raw: lines || [] };
+  const job = { type: '', scope: '', details: [], est: '', materials: [], access: [], callAhead: [], main: null, others: [], hidden: [], crewNotes: [], key: keyOf(lines), raw: lines || [] };
   if (!lines || !lines.length) return job;
   const m = TYPE_RE.exec(lines[0]);
   if (m) {
@@ -77,6 +99,7 @@ function parseJob(lines, extra) {
     // CREW NOTE 12/7/26 (RH): ... - the crew's own notes, carried with the ticket (v2.0)
     const cn = /^CREW NOTE\b\s*/.exec(L);
     if (cn) { job.crewNotes.push(L.slice(cn[0].length)); continue; }
+    if (job.key && L === job.key.raw) continue;   // has its own box, and the number on it is not a customer contact
     const lab = LABEL_RE.exec(L);
     if (lab) {
       const body = L.slice(lab[0].length).trim();
@@ -106,7 +129,7 @@ function parseJob(lines, extra) {
     if (CALL_AHEAD_RE.test(L)) { job.callAhead.push(L); continue; }
     if (!seenContact) job.details.push(L); else job.details.push(L);
   }
-  (extra && extra.callAhead || []).forEach(c => { if (!job.callAhead.includes(c)) job.callAhead.push(c); });
+  (extra && extra.callAhead || []).forEach(c => { if (!KEY_RE.test(c) && !job.callAhead.includes(c)) job.callAhead.push(c); });
   job.callAhead = job.callAhead.filter(c => !/^\D*\b30\s*min/i.test(c) || /\b(hour|hr|45|60|90)\b/i.test(c));
 
   // invoicing contacts go, unless that would leave no one to call (Colby 12/5)
@@ -155,4 +178,4 @@ function crewLines(lines) {
   return (lines || []).filter(l => !/^OFFICE:/.test(String(l).trim()));
 }
 
-if (typeof module !== 'undefined') module.exports = { parseJob, phonesIn, unitOf, crewLines };
+if (typeof module !== 'undefined') module.exports = { parseJob, phonesIn, unitOf, crewLines, keyOf };

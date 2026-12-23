@@ -1,9 +1,9 @@
-// AGM Crew App v2.5 (12/21/2026) - the phone page. v2.4.1 12/16/2026, v2.4 12/15/2026, v2.3.1 12/15/2026, v2.3 12/14/2026, v2.2 12/12/2026, v2.1 12/9/2026, v2.0 12/7/2026, v1.0 12/5/2026.
+// AGM Crew App v2.7 (12/23/2026) - the phone page. v2.6 12/22/2026, v2.5 12/21/2026, v2.4.1 12/16/2026, v2.4 12/15/2026, v2.3.1 12/15/2026, v2.3 12/14/2026, v2.2 12/12/2026, v2.1 12/9/2026, v2.0 12/7/2026, v1.0 12/5/2026.
 // Every tap is saved on the phone first and sent in the background. Anything not sent yet is
 // finished the next time the app is opened. An item leaves the phone only after Google confirms it.
 'use strict';
 
-const VERSION = '2.6';
+const VERSION = '2.7';
 const DOCS = ['Measure sheet', 'Road copy', 'Other'];   // what a scan is (v2.0 - replaces the paperwork photo buttons)
 const UNDO_MS = window.__agmUndo || 5000;   // Undo window: a tap waits this long on the phone before it is sent (Colby 12/7)
 const P = new URLSearchParams(location.search);
@@ -842,7 +842,7 @@ function tapWords(t) {
   const job = titleOf(el.dataset.ev || (S.sheet && S.sheet.evId) || S.open) || findTitle(el.dataset.ev);
   let w;
   if (/^(open|goto)$/.test(el.dataset.a || '')) w = 'Open job';
-  else if (el.dataset.map) w = 'Directions';
+  else if (el.dataset.map) w = el.classList.contains('keyb') ? 'Key directions' : 'Directions';
   else if (/^tel:/.test(el.getAttribute('href') || '')) w = 'Call the customer';
   else w = el.getAttribute('aria-label') || (el.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 50) || el.dataset.a;
   return w + (job ? ' - ' + job.slice(0, 80) : '');
@@ -1178,6 +1178,23 @@ function crewNotesBox(ev) {
     .concat(fromEvent.slice().reverse().map(l => `<div class="cn">${withCalls(l)}</div>`));
   return `<div class="crewnotes"><div class="alabel">📝 Crew notes</div>${rows.join('')}</div>`;
 }
+/* ---------- key pickup (v2.7, Colby 12/23) ----------
+   Some keys are at another address. The KEY PICKUP line on the event gives directions there first; the job site
+   stays the event's own address, which Time in and the distances use. */
+const keyFor = lines => { try { return keyOf(lines || []); } catch (e) { return null; } };
+const keyMap = (k, words) => k.map ? `<a class="btn keyb" data-map="${esc(k.map)}" href="${esc(mapsLink(k.map))}" target="_blank" rel="noopener">${words}</a>` : '';
+function keyBox(lines) {
+  const k = keyFor(lines);
+  if (!k) return '';
+  return `<div class="keybox"><div class="alabel">🔑 Key first</div>${k.place ? `<div class="keyp">${withCalls(k.place)}</div>` : ''}${k.notes.map(n => `<div>${withCalls(n)}</div>`).join('')}
+    ${k.map ? '' : '<div><b>No address for the key yet - call before you go.</b></div>'}${keyMap(k, '🔑 Directions to the key')}${k.back ? '<div>Return the key when you are done.</div>' : ''}</div>`;
+}
+/** After a close-out, only when the line says "return key". */
+function keyBack(ev) {
+  const k = ev && ev.close ? keyFor(ev.lines) : null;
+  if (!k || !k.back) return '';
+  return `<div class="keybox"><div class="alabel">🔑 Return the key${ev.close.result === 'Canceled' ? ' if you picked it up' : ''}</div>${k.place ? `<div class="keyp">${withCalls(k.place)}</div>` : ''}${k.notes.map(n => `<div>${withCalls(n)}</div>`).join('')}${keyMap(k, '🔑 Directions to return it')}</div>`;
+}
 function card(ev, isToday, isPast) {
   const c = ev.close, p = ev.pend || {};
   const needs = ev.tout && !c;
@@ -1195,6 +1212,7 @@ function card(ev, isToday, isPast) {
       <button class="alt" data-a="scan" data-ev="${esc(ev.id)}">📄 Scan</button>`;
   return `<div class="card${c ? ' closed' : needs ? ' needs' : ''}" id="c-${esc(ev.id)}">
     <div class="top"><span class="stop">${ev.stop}</span><div><div class="when">${esc(t12(ev.start))}${ev.end ? ' – ' + esc(t12(ev.end)) : ''}</div><h2>${esc(ev.title)}</h2>${unitBadge(ev)}</div></div>
+    ${keyBack(ev) || keyBox(ev.lines)}
     ${ev.where ? `<a class="where" data-map="${esc(ev.where)}" href="${esc(mapsLink(ev.where))}" target="_blank" rel="noopener">📍 ${esc(ev.where)}</a>` : ''}
     ${contactBox(ev)}
     ${crewNotesBox(ev)}
@@ -1639,6 +1657,11 @@ function findBody(s) {
   return h;
 }
 function jobOf(j) { try { return parseJob(j.lines || [], {}); } catch (e) { return null; } }
+/** Moving a job up is no use if nobody is there with the key. */
+function keyWarn(lines) {
+  const k = keyFor(lines);
+  return k ? `<div class="fwwarn">🔑 Key pickup needed${k.place ? ': ' + withCalls(k.place) : ''}${k.notes.map(n => ' - ' + withCalls(n)).join('')}. Make sure you can get the key today before you move this job.</div>` : '';
+}
 function findCard(j, d) {
   const J = jobOf(j), type = (J && J.type) || (j.kind === 'Measure' ? 'MEASURE' : '');
   let u = null;
@@ -1652,6 +1675,7 @@ function findCard(j, d) {
     ${u ? `<div class="unit"><span class="ubadge">${esc(u.label)}</span>${u.place ? ` <span class="uplace">${esc(u.place)}</span>` : ''}</div>` : ''}
     <div class="nbscope">${type ? `<span class="jtype ${TYPE_CLASS[type] || ''}">${esc(type)}</span> ` : ''}${J && J.scope ? withCalls(J.scope) : ''}</div>
     ${j.ready.ok ? '' : `<div class="fwwarn">⚠ Not ready: ${esc(j.ready.why)}</div>`}
+    ${keyWarn(j.lines)}
     ${j.warns.map(w => `<div class="fwwarn">⚠ ${esc(w)}</div>`).join('')}
     ${j.asks.req.length || j.asks.avail.length ? `<div class="nbask"><div class="alabel">⚠ The customer asked for certain days or is away</div>${j.asks.req.concat(j.asks.avail).map(l => `<div class="nbnote">${esc(l)}</div>`).join('')}</div>` : ''}
     ${j.told ? `<div class="fwinfo">Customer was told ${esc(j.told.trim())}</div>` : ''}
@@ -1789,7 +1813,7 @@ function nextHtml(s) {
   const jobs = v ? v.events.filter(e => e.job) : [];
   const i = jobs.findIndex(e => e.id === s.evId);
   const nx = jobs.slice(i + 1).find(e => !e.close) || jobs.find(e => !e.close && e.id !== s.evId);
-  let h = '<h3>Close-out saved ✓</h3>';
+  let h = '<h3>Close-out saved ✓</h3>' + keyBack(jobs[i]);
   if (!nx) return h + `<div class="msg">That was the last open stop today.</div><div class="actions"><button data-a="back">Back to the list</button></div>`;
   let J = null;
   try { J = parseJob(nx.lines || [], { callAhead: nx.callAhead || [] }); } catch (e) { J = null; }
@@ -1798,7 +1822,8 @@ function nextHtml(s) {
   const skipped = jobs.filter(e => !e.close && e.id !== s.evId && e.id !== nx.id && e.stop < nx.stop);   // Colby 12/7: stops done out of order
   if (skipped.length) h += `<div class="nudge">Still open earlier: ${skipped.map(e => `<button class="link" data-a="open" data-ev="${esc(e.id)}">Stop ${e.stop} - ${esc(e.title.replace(/^\d{4,7}\s*-\s*/, '').split(' - ')[0])}</button>`).join(' ')}</div>`;
   if (J && J.callAhead.length) h += `<div class="access"><div class="alabel">Call ahead</div>${J.callAhead.map(x => `<div>${withCalls(x)}</div>`).join('')}</div>`;
-  h += '<div class="btns two">' + (nx.where ? `<a class="btn" data-map="${esc(nx.where)}" href="${esc(mapsLink(nx.where))}" target="_blank" rel="noopener">📍 Directions</a>` : '') +
+  const key = keyBox(nx.lines);
+  h += key + '<div class="btns two">' + (nx.where ? `<a class="btn" data-map="${esc(nx.where)}" href="${esc(mapsLink(nx.where))}" target="_blank" rel="noopener">📍 ${key ? 'Job site' : 'Directions'}</a>` : '') +
     (ph ? `<a class="btn" href="tel:+1${esc(ph.digits)}">📞 Call ${esc(J.main.name.split(' ')[0])}</a>` : '') + '</div>';
   return h + `<div class="actions"><button class="alt" data-a="back">Back to the list</button><button class="alt" data-a="open" data-ev="${esc(nx.id)}">Open stop ${nx.stop}</button></div>`;
 }
