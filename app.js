@@ -3,7 +3,7 @@
 // finished the next time the app is opened. An item leaves the phone only after Google confirms it.
 'use strict';
 
-const VERSION = '2.8';
+const VERSION = '2.8.1';
 const DOCS = ['Measure sheet', 'Road copy', 'Other'];   // what a scan is (v2.0 - replaces the paperwork photo buttons)
 const UNDO_MS = window.__agmUndo || 5000;   // Undo window: a tap waits this long on the phone before it is sent (Colby 12/7)
 const P = new URLSearchParams(location.search);
@@ -111,7 +111,7 @@ const S = {
   meta: { user: '', owner: false, minDay: '', maxDay: '', rooms: [], reasons: [], needs: [], crews: [] },
   as: '', vw: null,   // the owner looking at a man's app (read only) - Colby 12/5
   q: [], sheet: null, lastErr: '', lastConfirm: 0, log: [], batches: {}, pc: {},
-  open: null, listY: 0, here: null, hereAt: 0, hereNo: {}, urls: new Map()
+  open: null, listY: 0, herePos: null, hereAt: 0, hereNo: {}, urls: new Map()
 };
 async function refreshQ() { S.q = await qAll(); }
 /** Where a day is kept on the phone: his own days as before; the owner's crew tabs apart. */
@@ -1348,10 +1348,22 @@ function card(ev, isToday, isPast) {
 }
 /** "At Kona? Tap for Time in" - only while the app is open, location stays on the phone (Colby 12/7). */
 function hereBanner(v) {
-  if (!S.here || S.as || S.day !== today()) return '';
-  const ev = v.events.find(e => e.id === S.here);
-  if (!ev || ev.tin || ev.close || S.hereNo[ev.id]) return '';
-  return `<div class="here"><button data-a="tin" data-ev="${esc(ev.id)}">📍 At ${esc(ev.title.replace(/^\d{4,7}\s*-\s*/, '').split(' - ')[0])}? Tap for Time in</button><button class="x" data-a="hereno" data-ev="${esc(ev.id)}" aria-label="Not now">✕</button></div>`;
+  if (!S.herePos || S.as || S.day !== today()) return '';
+  const ev = herePick(v.events, S.herePos);
+  if (!ev || S.hereNo[ev.id]) return '';
+  return `<div class="here"><button data-a="tin" data-ev="${esc(ev.id)}">📍 At ${esc(hereName(ev))}? Tap for Time in</button><button class="x" data-a="hereno" data-ev="${esc(ev.id)}" aria-label="Not now">✕</button></div>`;
+}
+/** The whole job name without the ticket number, so two units at one resort don't read the same (v2.8.1). */
+const hereName = ev => ev.title.replace(/^\d{4,7}(-\d+)?(\s*\(\d+\))?\s*-\s*/, '');
+/** The one stop to offer Time in for, or null (v2.8.1, RH 12/23: five units at one address). Units share a map point, so
+    the first one still open in stop order is offered, and none while he is timed in on a job at this same place. */
+function herePick(events, me) {
+  const near = (events || []).filter(e => e.job && e.lat != null).map(e => ({ e, d: miles(me, e) })).filter(x => x.d <= 0.06);   // about 300 ft
+  if (near.some(x => x.e.tin && !x.e.tout && !x.e.close)) return null;
+  const open = near.filter(x => !x.e.tin && !x.e.close);
+  if (!open.length) return null;
+  const closest = Math.min(...open.map(x => x.d));
+  return open.find(x => x.d <= closest + 0.01).e;   // within about 50 ft of the closest counts as the same place
 }
 /* ---------- camera / photo picker open (v2.1, Colby 12/9) ----------
    While the camera or the photo library is open, nothing on the screen is redrawn: a redraw replaced the
@@ -1628,16 +1640,14 @@ const daysSince = d => d ? Math.max(0, Math.round((toDate(today()) - toDate(d)) 
 /** "You're here" (Colby 12/7): while the app is open on today, every 2 minutes, is the phone within ~300 ft of a stop
     with no Time in? Map points come with the day from Google; the phone's location never leaves the phone. */
 function checkHere(force) {
-  if (S.as || S.day !== today() || !S.data || !navigator.geolocation || document.visibilityState === 'hidden') return;
-  const open = (S.data.events || []).filter(e => e.job && e.lat != null && !e.tin && !e.close);
-  if (!open.length) { S.here = null; return; }
+  if (S.as || S.day !== today() || !view() || !navigator.geolocation || document.visibilityState === 'hidden') return;
+  if (!view().events.some(e => e.job && e.lat != null && !e.tin && !e.close)) { S.herePos = null; return; }
   if (!force && Date.now() - S.hereAt < 120000) return;
   S.hereAt = Date.now();
   navigator.geolocation.getCurrentPosition(p => {
-    const me = { lat: p.coords.latitude, lng: p.coords.longitude };
-    let best = null, bd = 0.06;   // miles - about 300 ft
-    open.forEach(e => { const d = miles(me, e); if (d <= bd) { bd = d; best = e.id; } });
-    if (best !== S.here) { S.here = best; render(); }
+    const v = view(), was = v && hereBanner(v);
+    S.herePos = { lat: p.coords.latitude, lng: p.coords.longitude };
+    if (v && hereBanner(v) !== was) render();
   }, () => { /* location off: no banner */ }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
 }
 async function openNearby() {
