@@ -3,7 +3,7 @@
 // finished the next time the app is opened. An item leaves the phone only after Google confirms it.
 'use strict';
 
-const VERSION = '2.8.1';
+const VERSION = '2.9';
 const DOCS = ['Measure sheet', 'Road copy', 'Other'];   // what a scan is (v2.0 - replaces the paperwork photo buttons)
 const UNDO_MS = window.__agmUndo || 5000;   // Undo window: a tap waits this long on the phone before it is sent (Colby 12/7)
 const P = new URLSearchParams(location.search);
@@ -226,6 +226,7 @@ function applyItem(data, it, pending) {
   if (it.kind === 'time') {
     ev[it.which === 'out' ? 'tout' : 'tin'] = it.clear ? '' : it.time;
     ev[it.which === 'out' ? 'toutE' : 'tinE'] = !!it.changed;
+    ev[it.which === 'out' ? 'toutBy' : 'tinBy'] = it.clear ? '' : S.meta.user;
     if (pending) ev.pend[it.which] = true;
   } else if (it.kind === 'closeout' && it.result === 'Removed') {   // taken back (v2.0.1)
     ev.close = null;
@@ -233,7 +234,7 @@ function applyItem(data, it, pending) {
   } else if (it.kind === 'closeout') {
     ev.close = { result: it.result, kind: it.closeKind || '', why: it.why, needs: it.needs, hours: it.hours, men: it.men, note: it.note,
       reason: it.reason ? it.reason + (it.detail ? ' - ' + it.detail : '') : '', next: it.nextStep || '', asked: it.asked || '' };
-    if (it.fillOut && !ev.tout && it.result !== 'Canceled') { ev.tout = it.fillOut; if (pending) ev.pend.out = true; }
+    if (it.fillOut && !ev.tout && it.result !== 'Canceled') { ev.tout = it.fillOut; ev.toutBy = S.meta.user; if (pending) ev.pend.out = true; }
     if (pending) ev.pend.close = true;
     if (it.crewNote) { ev.jnotes = ev.jnotes || []; if (!ev.jnotes.some(n => n.id === it.id + ':job')) ev.jnotes.push({ text: it.crewNote, by: '', id: it.id + ':job', pend: pending }); }
   } else if (it.kind === 'note' && it.ntype === 'Job') {   // a job note: stays with the job, not emailed (Colby 12/7)
@@ -1148,11 +1149,14 @@ function renderBar() {
     (held === ph.length && !ops ? ' (Waiting for Send.)' : '') + (tray ? ' ' + plural(tray, 'photo') + ' not sent yet (tap Send on the job).' : '') +
     (!off && S.lastErr && left.some(i => i.tries > 1) ? ' (' + S.lastErr + ')' : '');
 }
+/** " by Cody" after a time: the men on a job share one Time in and one Time out (v2.9, Colby 12/24). Blank on older times. */
+const byName = name => name ? ' by ' + esc(String(name).trim().split(/\s+/)[0]) : '';
 function timeBtn(ev, which, canTap) {
   const v = which === 'in' ? ev.tin : ev.tout, label = which === 'in' ? 'Time in' : 'Time out';
+  const by = byName(which === 'in' ? ev.tinBy : ev.toutBy).trim();
   const u = !S.as && undoFor(ev.id, which);
   if (v && u) return `<button class="set undo" data-a="undo" data-v="${esc(u.id)}">${which === 'in' ? 'In' : 'Out'} ${esc(t12(v))} ✓<br><small>Undo</small></button>`;
-  if (v) return `<button class="set" data-a="tedit" data-v="${which}" data-ev="${esc(ev.id)}">${which === 'in' ? 'In' : 'Out'} ${esc(t12(v))}${ev.pend && ev.pend[which] ? ' …' : ' ✓'}<br><small>Change</small></button>`;
+  if (v) return `<button class="set" data-a="tedit" data-v="${which}" data-ev="${esc(ev.id)}">${which === 'in' ? 'In' : 'Out'} ${esc(t12(v))}${ev.pend && ev.pend[which] ? ' …' : ' ✓'}<br><small>${by ? by + ' · ' : ''}Change</small></button>`;
   if (canTap) return `<button data-a="t${which}" data-ev="${esc(ev.id)}">${label}<br><small>tap = now</small></button>`;
   return `<button class="alt" data-a="tedit" data-v="${which}" data-ev="${esc(ev.id)}">${label}<br><small>type a time</small></button>`;
 }
@@ -1226,7 +1230,7 @@ function unitBadge(ev) {
 /** Crew tab: what he entered, shown without buttons (read only - Colby 12/5). */
 function roLine(ev) {
   const c = ev.close;
-  let h = `<div class="ro"><span><b>In</b> ${ev.tin ? esc(t12(ev.tin)) : '—'}</span><span><b>Out</b> ${ev.tout ? esc(t12(ev.tout)) : '—'}</span>`;
+  let h = `<div class="ro"><span><b>In</b> ${ev.tin ? esc(t12(ev.tin)) + byName(ev.tinBy) : '—'}</span><span><b>Out</b> ${ev.tout ? esc(t12(ev.tout)) + byName(ev.toutBy) : '—'}</span>`;
   if (c) {
     const bits = [closeLabel(c.result, c.kind)];
     if (c.reason) bits.push(c.reason);
@@ -1261,8 +1265,8 @@ const isMeasureEv = ev => { if (ev.kind === 'Measure') return true; try { return
 function jobRow(ev) {
   const c = ev.close, p = ev.pend || {};
   const marks = [];
-  if (ev.tin) marks.push(`<span class="mk g">In ${esc(t12(ev.tin))}</span>`);
-  if (ev.tout) marks.push(`<span class="mk g">Out ${esc(t12(ev.tout))}</span>`);
+  if (ev.tin) marks.push(`<span class="mk g">In ${esc(t12(ev.tin))}${byName(ev.tinBy)}</span>`);
+  if (ev.tout) marks.push(`<span class="mk g">Out ${esc(t12(ev.tout))}${byName(ev.toutBy)}</span>`);
   if (c) marks.push(`<span class="mk ${chipClass(c)}">${esc(closeLabel(c.result, c.kind))}${p.close ? ' …' : ''}</span>`);
   else if (ev.tout) marks.push('<span class="mk y">Needs a close-out</span>');
   const nph = (ev.photos || 0) + (p.photos || 0);
