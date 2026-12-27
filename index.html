@@ -274,11 +274,24 @@
   /* v2.5: Report an app problem - outside the redrawn part, so it is there even when a screen fails to draw */
   #help { padding:12px 10px calc(env(safe-area-inset-bottom) + 40px); text-align:center; }
   #help button { background:#fff; color:var(--warn); border:2px solid #e2b866; padding:10px 18px; }
+  /* v2.11: measuring adds */
+  .adtabs { margin:12px 0 4px; gap:6px; } .adtabs button { padding:9px 11px; }
+  .adf { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:8px; } .adf .alabel { flex:0 0 62px; }
+  .adf button { padding:7px 11px; font-size:14px; background:#fff; color:var(--blue); border:2px solid #b9c7da; } .adf button[aria-pressed=true] { background:var(--blue); color:#fff; border-color:var(--blue); }
+  .ad { display:flex; gap:10px; align-items:flex-start; margin:8px 0; } .adl { flex:1; min-width:0; } .ad .nbtitle { margin:0; }
+  .adnum { flex:0 0 auto; font-size:24px; font-weight:800; color:var(--blue); white-space:nowrap; } .adnum.ask { font-size:14px; color:var(--warn); text-align:right; }
+  .adwh { margin-top:4px; } .adnote { font-size:14px; margin-top:4px; } .adwarn { font-size:14px; font-weight:600; color:#633806; margin-top:4px; }
+  .adunk { background:var(--warnbg); border:2px solid #e2b866; border-radius:14px; padding:10px 12px; margin:10px 0; color:#5c3d00; } .adunk .alabel { color:#5c3d00; font-size:14px; }
+  .adsay { font-weight:700; margin-top:2px; } .adunk summary { font-weight:600; margin-top:8px; padding:4px 0; cursor:pointer; text-decoration:underline; }
+  .adrow { display:flex; gap:10px; padding:6px 0; border-top:1px solid #f0d79f; } .adrow b { flex:0 0 66px; font-size:18px; } .adrow small { font-size:13px; }
+  .adul { margin:6px 0 0; padding-left:20px; } .adul li { margin:5px 0; }
+  html.big .adnote, html.big .adwarn, html.big .adrow small { font-size:16px; } html.big .adnum { font-size:28px; } html.big .adnum.ask { font-size:16px; } html.big .adf button { font-size:16px; padding:10px 12px; }
   html.big body { font-size:19px; }
   html.big button, html.big label.btn, html.big a.btn { font-size:18px; padding:16px 12px; }
   html.big .jrn, html.big .scope, html.big .cname { font-size:20px; } html.big .jrt, html.big .detail, html.big .lines, html.big .mk, html.big .chip { font-size:16px; }
   html.big .top h2 { font-size:19px; } html.big .when, html.big .meta, html.big .hint { font-size:16px; }
   html.big textarea, html.big .pane input { font-size:19px; }
+  .nw{white-space:nowrap}
 </style>
 </head>
 <body>
@@ -297,7 +310,7 @@
 <div id="help"><button data-a="report">⚠ Report an app problem</button></div>
 <div id="sheet" hidden></div>
 <div id="toast" hidden></div>
-<script src="job.js?v=2.10"></script>
-<script src="app.js?v=2.10"></script>
+<script src="job.js?v=2.11"></script>
+<script src="app.js?v=2.11"></script>
 </body>
 </html>
