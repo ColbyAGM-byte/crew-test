@@ -1,9 +1,9 @@
-// AGM Crew App v2.8 (12/23/2026) - the phone page. v2.7 12/23/2026, v2.6 12/22/2026, v2.5 12/21/2026, v2.4.1 12/16/2026, v2.4 12/15/2026, v2.3.1 12/15/2026, v2.3 12/14/2026, v2.2 12/12/2026, v2.1 12/9/2026, v2.0 12/7/2026, v1.0 12/5/2026.
+// AGM Crew App v2.10 (12/27/2026) - the phone page. v2.9 12/24/2026, v2.8 12/23/2026, v2.7 12/23/2026, v2.6 12/22/2026, v2.5 12/21/2026, v2.4.1 12/16/2026, v2.4 12/15/2026, v2.3.1 12/15/2026, v2.3 12/14/2026, v2.2 12/12/2026, v2.1 12/9/2026, v2.0 12/7/2026, v1.0 12/5/2026.
 // Every tap is saved on the phone first and sent in the background. Anything not sent yet is
 // finished the next time the app is opened. An item leaves the phone only after Google confirms it.
 'use strict';
 
-const VERSION = '2.9';
+const VERSION = '2.10';
 const DOCS = ['Measure sheet', 'Road copy', 'Other'];   // what a scan is (v2.0 - replaces the paperwork photo buttons)
 const UNDO_MS = window.__agmUndo || 5000;   // Undo window: a tap waits this long on the phone before it is sent (Colby 12/7)
 const P = new URLSearchParams(location.search);
@@ -162,7 +162,7 @@ async function loadDay(day, prefetch) {
       const e = new Error('Google sent an incomplete answer'); e.odd = true; throw e;
     }
     S.oddTries = 0;
-    S.meta ={ user: j.user, owner: j.owner, minDay: j.minDay, maxDay: j.maxDay, rooms: j.rooms || [], reasons: j.reasons || [], needs: j.needs || [], crews: j.crews || [], find: !!j.find, newq: !!j.newq };
+    S.meta ={ user: j.user, owner: j.owner, minDay: j.minDay, maxDay: j.maxDay, rooms: j.rooms || [], reasons: j.reasons || [], needs: j.needs || [], crews: j.crews || [], find: !!j.find, newq: !!j.newq, fix: !!j.fix };
     await kvSet('meta', S.meta);
     await kvSet(dk(j.day, as), { data: j, at: Date.now() });
     if (S.as === as) {
@@ -220,7 +220,7 @@ function applyItem(data, it, pending) {
     if (it.nq) return;   // a new quote's photos are not this job's (v2.8)
     if (pending && it.tray) { ev.pend.tray = (ev.pend.tray || 0) + 1; return; }   // in the tray: not sent until Send (Colby 12/7)
     if (pending) { ev.pend.photos = (ev.pend.photos || 0) + 1; if (!it.room && !it.hold && !it.pdf) ev.pend.noRoom = (ev.pend.noRoom || 0) + 1; }
-    else { ev.photos = (ev.photos || 0) + 1; if (!it.room && !it.pdf) ev.noRoom = (ev.noRoom || 0) + 1; }
+    else { ev.photos = (ev.photos || 0) + 1; if (!it.room && !it.pdf) ev.noRoom = (ev.noRoom || 0) + 1; ev.mine = (ev.mine || 0) + 1; }
     return;
   }
   if (it.kind === 'time') {
@@ -246,6 +246,12 @@ function applyItem(data, it, pending) {
   } else if (it.kind === 'newquote') {
     ev.newq = ev.newq || [];
     if (!ev.newq.some(q => q.what.toLowerCase() === it.what.toLowerCase())) ev.newq.push({ what: it.what, measured: it.measured === 'yes' ? 'All measured' : 'Needs a measure visit', pend: pending });
+  } else if (it.kind === 'fix') {   // sent by mistake (v2.10): off this job, and onto the right one
+    const less = (e, k, n) => { e[k] = Math.max(0, (e[k] || 0) - n); };
+    const to = it.to && data.events.find(e => e.id === it.to), n = it.photoIds.length;
+    less(ev, 'photos', n); less(ev, 'mine', n); less(ev, 'noRoom', it.noRoom || 0);
+    if (to) { to.photos = (to.photos || 0) + n; to.mine = (to.mine || 0) + n; to.noRoom = (to.noRoom || 0) + (it.noRoom || 0); }
+    if (pending) ev.pend.fix = (ev.pend.fix || 0) + n;
   } else if (it.kind === 'room') {
     if (!it.photoIds || !it.photoIds.length) ev.noRoom = 0; else ev.noRoom = Math.max(0, (ev.noRoom || 0) - it.photoIds.length);
   }
@@ -862,6 +868,7 @@ function itemName(it) {
   if (it.kind === 'call') return 'Call: ' + (CALLS.find(c => c.v === it.result) || {}).label;
   if (it.kind === 'moveback') return 'Undo the move to today';
   if (it.kind === 'newquote') return 'New quote: ' + it.what;
+  if (it.kind === 'fix') return fixLabel(it);
   return 'Room ' + it.room + ' on photos';
 }
 async function logSent(it) {
@@ -1346,6 +1353,8 @@ function card(ev, isToday, isPast) {
       ${S.meta.newq ? `<button class="alt wide" data-a="newq" data-ev="${esc(ev.id)}">➕ New quote<br><small>they want something else priced</small></button>` : ''}
     </div>`}
     ${noRoom && !S.as ? `<button class="link" data-a="roomlater" data-ev="${esc(ev.id)}">${plural(noRoom, 'photo')} ${noRoom === 1 ? 'has' : 'have'} no room - add one</button>` : ''}
+    ${p.fix && !S.as ? `<div class="meta">Fixing ${plural(p.fix, 'file')} sent by mistake…</div>` : ''}
+    ${S.meta.fix && ev.mine && !S.as ? `<button class="link" data-a="fix" data-ev="${esc(ev.id)}">Sent a photo or scan by mistake?</button>` : ''}
     ${ev.movedFrom && isToday && !S.as && !ev.tin && !ev.close ? `<button class="link" data-a="fback" data-ev="${esc(ev.id)}">Moved up from ${esc(dayLabel(ev.movedFrom))} - undo the move</button>` : ''}
     ${jobBody(ev)}
   </div>`;
@@ -1466,12 +1475,12 @@ async function openGallery(ev) {
     renderSheet();
   }
 }
-async function loadThumbs(s) {
+async function loadThumbs(s, more) {
   const need = s.files.map(f => f.id).filter(id => !S.thumbs.has(id));
   for (let i = 0; i < need.length; i += 12) {
     if (S.sheet !== s) return;
     try {
-      const j = await api('thumbs', { eventId: s.evId, ids: need.slice(i, i + 12), size: 400 }, 60000);
+      const j = await api('thumbs', { eventId: s.evId, ids: need.slice(i, i + 12), size: 400, ...more }, 60000);
       (j.thumbs || []).forEach(t => {
         if (!t.data) return;
         S.thumbs.set(t.id, t.data);
@@ -1510,6 +1519,66 @@ function galleryHtml(s) {
     grid += `<button class="gi" data-a="gview" data-v="${i}"><img data-id="${esc(f.id)}" alt="" src="${S.thumbs.get(f.id) || ''}">${f.pdf ? '<span>Scan</span>' : ''}</button>`;
   });
   return h + `<div class="meta">${plural(s.files.length, 'photo')} · tap one to see it full size</div>` + grid + '</div>';
+}
+
+/* ---------- Sent by mistake? (v2.10, Colby 12/24 and 12/26) ----------
+   His own photos and scans sent today from this job: he ticks the wrong ones, then moves them to the right job or takes
+   them off. Nothing is deleted: files taken off wait in the job's "Removed" folder. Needs signal to show the list. */
+const fixWaiting = () => S.q.filter(i => i.kind === 'fix');
+const whatFiles = (n, scans) => !scans ? plural(n, 'photo') : scans === n ? plural(n, 'scan') : plural(n, 'file');
+const fixLabel = it => whatFiles(it.photoIds.length, it.scans) + (it.to ? ' moved to ' + it.toJob : ' taken off');
+async function openFix(ev) {
+  const s = { type: 'fix', evId: ev.id, day: S.day, title: ev.title, files: null, err: '', sel: new Set(), to: null };
+  openSheet(s);
+  try {
+    const j = await api('mysent', { eventId: ev.id, date: s.day }, 45000);
+    if (S.sheet !== s) return;
+    const gone = new Set(fixWaiting().flatMap(i => i.photoIds));   // already fixed, still on its way to Google
+    s.files = (j.files || []).filter(f => !gone.has(f.pid));
+    if (s.files.length === 1) s.sel.add(s.files[0].pid);
+    renderSheet();
+    loadThumbs(s, { mine: true, date: s.day });
+  } catch (e) {
+    if (S.sheet !== s) return;
+    s.err = navigator.onLine === false ? 'No signal - this needs signal to show what you sent.' : 'Could not load what you sent (' + (e.message || e) + '). Try again in a moment.';
+    renderSheet();
+  }
+}
+function fixHtml(s) {
+  let h = `<h3>Sent by mistake?</h3><div class="sub">${esc(s.title)}</div>`;
+  const close = '<div class="actions"><button class="alt" data-a="cancel">Close</button></div>';
+  if (!s.files) return h + `<div class="msg">${s.err ? esc(s.err) : 'Loading what you sent…'}</div>` + close;
+  if (!s.files.length) return h + '<div class="msg">Nothing you sent today is on this job. For anything older, tell the office.</div>' + close;
+  const sel = s.files.filter(f => s.sel.has(f.pid)), what = whatFiles(sel.length, sel.filter(f => f.pdf).length);
+  h += `<div class="meta">Tap the wrong ones. These are the photos and scans you sent today.</div><div class="tray fix">` + s.files.map(f => {
+    const on = s.sel.has(f.pid);
+    return `<div class="ti${on ? ' on' : ''}"><button class="tpick" data-a="fixpick" data-v="${esc(f.pid)}" aria-pressed="${on}" aria-label="${esc(f.name)}"><img data-id="${esc(f.id)}" alt="" src="${S.thumbs.get(f.id) || ''}">
+      ${on ? '<span class="tchk">✓</span>' : ''}<span class="troom">${f.pdf ? '📄 ' : ''}${esc(f.room || 'No room')} · ${esc(clock(f.t))}</span></button></div>`;
+  }).join('') + '</div>';
+  const v = view(), jobs = v ? v.events.filter(e => e.job && e.id !== s.evId) : [];
+  h += `<div class="alabel">Where should ${sel.length === 1 ? 'it' : 'they'} go?</div><div class="fixto">
+    ${jobs.map(e => `<button data-a="fixto" data-v="${esc(e.id)}" aria-pressed="${s.to === e.id}"><small>Move to stop ${e.stop}</small>${esc(e.title)}</button>`).join('')}
+    <button data-a="fixto" data-v="" aria-pressed="${s.to === ''}"><small>Wrong paper or photo</small>Take ${sel.length === 1 ? 'it' : 'them'} off this job</button></div>`;
+  if (s.to === '') h += '<div class="meta">The office can still get it back. If it belongs to a job that is not listed here, take it off and send it again from the right job.</div>';
+  const ready = sel.length && s.to != null;
+  return h + `<div class="actions"><button class="alt" data-a="cancel">Cancel</button><button data-a="fixgo"${ready ? '' : ' disabled'}>${!sel.length ? 'Tap the wrong ones' : s.to == null ? 'Pick where' : s.to ? 'Move ' + what : 'Take off ' + what}</button></div>`;
+}
+async function fixGo(s) {
+  const ev = evById(s.evId), to = s.to ? evById(s.to) : null, sel = (s.files || []).filter(f => s.sel.has(f.pid));
+  if (!sel.length || s.to == null) return;
+  if (!ev || (s.to && !to) || S.day !== s.day) { closeSheet(); toast('That job is no longer on this day - nothing was changed'); return; }
+  closeSheet();
+  const it = { kind: 'fix', photoIds: sel.map(f => f.pid), to: s.to, toJob: to ? to.title : '', scans: sel.filter(f => f.pdf).length, noRoom: sel.filter(f => !f.room && !f.pdf).length };
+  return addItem(ev, it, to ? 'Move' : 'Take off');
+}
+async function fixAnswer(it, res) {
+  if (res && res.n && !res.msg) toast(fixLabel(it).slice(0, 70));
+  else {
+    const msg = (it.to ? 'NOT moved. ' : 'NOT taken off. ') + ((res && res.msg) || 'Google gave no reason. Tell the office.');
+    S.fwNo = (S.fwNo || []).filter(x => x.id !== it.id).concat({ id: it.id, d: today(), job: it.job, msg: res && res.n ? res.msg : msg }).slice(-5);
+    await kvSet('fwNo', S.fwNo);
+  }
+  setTimeout(() => { if (S.day === it.day && !S.as) loadDay(S.day); }, 200);   // the true counts for both jobs
 }
 
 /* ---------- full-screen photo zoom (v2.3, Colby 12/14: pinching the photo zoomed the whole page and the sheet broke up)
@@ -1861,6 +1930,7 @@ function backHtml(s) {
 }
 /** Google's answer to a call result or an Undo. A job that could not be moved stays on the list until he taps OK. */
 async function findAnswer(it, res) {
+  if (it.kind === 'fix') return fixAnswer(it, res);
   if (it.kind !== 'call' && it.kind !== 'moveback') return;
   const ok = res && (it.kind === 'moveback' ? res.undone : it.result !== 'confirmed' ? !res.msg : res.moved);
   if (!ok) {
@@ -1994,6 +2064,7 @@ function renderSheet() {
   else if (s.type === 'tray') h = trayHtml(s);
   else if (s.type === 'scan') h = scanHtml(s);
   else if (s.type === 'nq') h = nqHtml(s);
+  else if (s.type === 'fix') h = fixHtml(s);
   else if (s.type === 'room') {   // a room for photos already sent with no room
     const rooms = S.meta.rooms.concat((S.myRooms || []).filter(r => !S.meta.rooms.includes(r)));
     h = `<h3>Which room?</h3><div class="sub">${esc(s.title)}<br>For the photos that have no room.</div>
@@ -2030,7 +2101,7 @@ window.addEventListener('popstate', () => { if (S.open) backToList(); });
 async function onTap(a, v, evId, el) {
   const ev = evId ? evById(evId) : null;
   const s = S.sheet;
-  if (S.as && /^(tin|tout|tedit|close|note|jnote|roomlater|scan|tray|newq)$/.test(a)) { toast('Crew tabs are read only'); return; }
+  if (S.as && /^(tin|tout|tedit|close|note|jnote|roomlater|scan|tray|newq|fix)$/.test(a)) { toast('Crew tabs are read only'); return; }
   switch (a) {
     case 'prev': S.open = null; return goDay(shiftDay(S.day, -1));
     case 'next': S.open = null; return goDay(shiftDay(S.day, 1));
@@ -2176,6 +2247,10 @@ async function onTap(a, v, evId, el) {
     case 'tsend': return traySend(s);
     case 'scan': if (ev) return openScan(ev); return;
     case 'newq': if (ev) openNewQuote(ev); return;
+    case 'fix': if (ev) return openFix(ev); return;
+    case 'fixpick': { if (s.sel.has(v)) s.sel.delete(v); else s.sel.add(v); return renderSheet(); }
+    case 'fixto': s.to = v; return renderSheet();
+    case 'fixgo': return fixGo(s);
     case 'nqfromtray': if (ev) return nqFromTray(ev, s); return;
     case 'nqname': s.what = v; nqKeep(s); return renderSheet();
     case 'nqmeas': s.measured = v; nqKeep(s); return renderSheet();
