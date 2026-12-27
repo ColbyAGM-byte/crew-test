@@ -2017,7 +2017,7 @@ function addsBody(s) {
   h += chips('Sightline', 'adsl', uniq('s').sort((a, b) => inNum(a) - inNum(b)), s.sl, v => v + '"');
   // a system whose sightline or glass is not on the maker's sheet stays in the list, so a filter never hides a possible match
   const list = all.filter(x => (!s.gt || !(x.gt || []).length || x.gt.includes(s.gt)) && (!s.sl || !(x.s || []).length || x.s.includes(s.sl)));
-  h += s.tab === 'door' ? '<div class="meta"><b>Take off</b> the glass opening, metal to metal with the stops off, unless the system says to use the frame opening.</div>' : '<div class="meta"><b>Add</b> to the DLO, the glass you can see. Totals for width and height, not per side.</div>';
+  h += s.tab === 'door' ? '<div class="meta"><b>Take off</b> the glass opening, metal to metal with the stops off.</div>' : '<div class="meta"><b>Add</b> to the DLO, the glass you can see. Totals for width and height, not per side.</div>';
   h += addUnknown(s, list);
   [...new Set(list.map(x => x.m))].forEach(m => { h += `<div class="gh">${esc(m)}</div>` + list.filter(x => x.m === m).map(x => addCard(x)).join(''); });
   if (!list.length) h += '<div class="msg">Nothing on the list fits. Check the buttons you picked, or ask the office.</div>';
