@@ -1953,7 +1953,7 @@ function findFlags() {
 /* ---------- measuring adds and deducts (v2.11, Colby 12/27) ----------
    The numbers are in the office's sheet, never in this public file. The phone keeps the last list it got, so it works
    with no signal. S.adds = { list, unknown, pages, bad?, at }. */
-const ADD_TABS = [['store', 'Storefront'], ['impact', 'Impact framing'], ['curtain', 'Curtain wall'], ['patio', 'Patio doors'], ['window', 'Windows'], ['door', 'Store doors'], ['shower', 'Showers'], ['how', 'How to measure']];
+const ADD_TABS = [['store', 'Storefront'], ['curtain', 'Curtain wall'], ['patio', 'Patio doors'], ['window', 'Windows'], ['door', 'Store doors'], ['shower', 'Showers'], ['how', 'How to measure']];
 const ADDS_FRESH = 36e5;   // asked for again after an hour when the day loads, and every time the list is opened
 let addsAsking = false;
 async function addsSaved() { if (!S.adds) S.adds = await kvGet('adds') || null; return S.adds; }
@@ -1976,13 +1976,22 @@ const inNum = x => { const m = /^(?:(\d+)-)?(\d+)(?:\/(\d+))?$/.exec(x); return 
 const addTab = id => (ADD_TABS.find(t => t[0] === id) || [])[1] || '';
 /** What the search box looks through. Inch marks are dropped, so 1/4" and 1/4 find the same things. */
 const addWords = s => s.toLowerCase().replace(/["\u201d\u2033]/g, ' ').split(/[\s,]+/).filter(Boolean);
-const ADD_ALSO = { store: 'store front frame', impact: 'hurricane laminated storefront', curtain: 'curtainwall', patio: 'sliding glass door slider sgd', window: 'house home residential', door: 'entrance commercial transom storefront' };
+const ADD_ALSO = { store: 'store front frame framing', curtain: 'curtainwall', patio: 'sliding glass door slider sgd', window: 'house home residential', door: 'entrance commercial transom storefront' };
 const addHay = x => ' ' + addWords([x.m, x.n, addTab(x.t), ADD_ALSO[x.t] || '', (x.s || []).concat(x.gt || []).join(' '), x.d || '', x.g || '', x.k || '', x.m === 'Efco' ? 'apogee' : '', x.ssg ? 'ssg' : ''].join(' ')).join(' ') + ' ';
+/** Impact or not. A system whose maker doesn't say stays in both, marked not confirmed, so a filter never hides it. */
+const ADD_IMP = { yes: 'Impact', no: 'Not impact', both: 'Impact and not impact, same number' };
+const impFits = (x, want) => !want || !x.i || x.i === 'both' || x.i === want;
+/** "impact", "non-impact" or "not impact" typed in the search box works like the buttons. */
+function addAsk(q) {
+  let imp = '';
+  const rest = q.replace(/\b(?:non|not)[\s-]*impact\b/gi, () => { imp = 'no'; return ' '; }).replace(/\bimpact\b/gi, () => { imp = imp || 'yes'; return ' '; });
+  return { imp, words: addWords(rest) };
+}
 /** Letters can match inside a word; a number has to be the start of one, so "50" does not find 1500. One digit is a size: "2" does not find 2-1/4. */
 const addHit = (hay, w) => hay.includes(/^\d$/.test(w) ? ` ${w} ` : /^\d/.test(w) ? ' ' + w : w);
 async function openAdds() {
   await addsSaved().catch(() => {});
-  openSheet({ type: 'adds', q: '', tab: S.addTab || ADD_TABS[0][0], gt: '', sl: '' });
+  openSheet({ type: 'adds', q: '', tab: S.addTab || ADD_TABS[0][0], imp: '', gt: '', sl: '' });
   loadAdds(true);
 }
 function addsHtml(s) {
@@ -1993,45 +2002,49 @@ function addsHtml(s) {
 function addsBody(s) {
   if (!S.adds) return addsAsking || !S.addsErr ? '<div class="msg">Getting the list\u2026</div>'
     : '<div class="msg">The list isn\u2019t on this phone yet. Open this once where you have signal, and after that it works without any. Until then, write down the DLO, maker, series and sightline, and ask the office.</div>';
-  const words = addWords(s.q);
-  if (words.length) {
-    const hits = S.adds.list.filter(x => { const hay = addHay(x); return words.every(w => addHit(hay, w)); });
+  const { imp, words } = addAsk(s.q);
+  if (words.length || imp) {
+    const hits = S.adds.list.filter(x => { if (!impFits(x, imp)) return false; const hay = addHay(x); return words.every(w => addHit(hay, w)); });
     return `<div class="meta">${plural(hits.length, 'match').replace(/matchs$/, 'matches')} in all tabs</div>`
       + (hits.length ? hits.map(x => addCard(x, true)).join('') : '<div class="msg">Not on the list. Write down the DLO, the maker, the series and the sightline, and ask the office before anyone figures a glass size.</div>');
   }
   let h = `<div class="pick adtabs">${ADD_TABS.map(([id, w]) => `<button data-a="adtab" data-v="${id}" aria-pressed="${s.tab === id}">${esc(w)}</button>`).join('')}</div>`;
   if (S.adds.pages[s.tab]) return h + S.adds.pages[s.tab].map(([t, lines]) => `<div class="nb"><div class="nbtitle">${esc(t)}</div><ul class="adul">${lines.map(l => `<li>${esc(l)}</li>`).join('')}</ul></div>`).join('') + addsFoot();
-  const all = S.adds.list.filter(x => x.t === s.tab), uniq = k => [...new Set([].concat(...all.map(x => x[k] || [])))];
+  const all = S.adds.list.filter(x => x.t === s.tab && impFits(x, s.imp)), uniq = k => [...new Set([].concat(...all.map(x => x[k] || [])))];
   const chips = (label, act, list, on, name) => list.length < 2 ? '' : `<div class="adf"><span class="alabel">${label}</span>${[''].concat(list).map(v => `<button data-a="${act}" data-v="${esc(v)}" aria-pressed="${on === v}">${v ? esc(name(v)) : 'Any'}</button>`).join('')}</div>`;
-  h += chips('Glass', 'adgt', uniq('gt'), s.gt, v => v === 'impact' ? 'Impact' : v + '"');
+  h += chips('Impact', 'adimp', ['yes', 'no'], s.imp, v => ADD_IMP[v]);
+  h += chips('Glass', 'adgt', uniq('gt').filter(v => v !== 'impact'), s.gt, v => v + '"');
   h += chips('Sightline', 'adsl', uniq('s').sort((a, b) => inNum(a) - inNum(b)), s.sl, v => v + '"');
   // a system whose sightline or glass is not on the maker's sheet stays in the list, so a filter never hides a possible match
   const list = all.filter(x => (!s.gt || !(x.gt || []).length || x.gt.includes(s.gt)) && (!s.sl || !(x.s || []).length || x.s.includes(s.sl)));
-  h += s.tab === 'door' ? '<div class="meta"><b>Take off</b> the opening, metal to metal with the stops off.</div>' : '<div class="meta"><b>Add</b> to the DLO, the glass you can see. Totals for width and height, not per side.</div>';
+  h += s.tab === 'door' ? '<div class="meta"><b>Take off</b> the glass opening, metal to metal with the stops off, unless the system says to use the frame opening.</div>' : '<div class="meta"><b>Add</b> to the DLO, the glass you can see. Totals for width and height, not per side.</div>';
   h += addUnknown(s, list);
   [...new Set(list.map(x => x.m))].forEach(m => { h += `<div class="gh">${esc(m)}</div>` + list.filter(x => x.m === m).map(x => addCard(x)).join(''); });
-  if (!list.length) h += '<div class="msg">Nothing on the list fits both. Check the sightline, or ask the office.</div>';
+  if (!list.length) h += '<div class="msg">Nothing on the list fits. Check the buttons you picked, or ask the office.</div>';
   return h + addsFoot();
 }
 const addsFoot = () => `<p class="ver">List saved on this phone ${esc(new Date(S.adds.at).toLocaleString('en-US', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}. Wrong or missing? Tell Colby.</p>`
   + ((S.adds.bad || []).length ? `<div class="flag">Measuring adds sheet: the app can\u2019t read row ${esc([...new Set(S.adds.bad)].join(', '))}. Only you see this.</div>` : '');
 /** Maker not known: AGM's safe rule, then every different add for what is showing, smallest first. No average - an average fits nobody's metal. */
 function addUnknown(s, list) {
-  const mine = S.adds.unknown.filter(u => u.t === s.tab), u = mine.find(x => x.g === s.gt) || mine.find(x => !x.g); if (!u) return '';
+  // the closest rule: impact first, then the glass
+  const u = S.adds.unknown.filter(x => x.t === s.tab && (!x.i || x.i === s.imp) && (!x.g || x.g === s.gt)).sort((a, b) => (b.i ? 2 : 0) + (b.g ? 1 : 0) - (a.i ? 2 : 0) - (a.g ? 1 : 0))[0]; if (!u) return '';
   const rule = !!u.safe, say = u.say;
   const by = new Map();
-  list.filter(x => x.add && !x.ssg).sort((a, b) => inNum(a.add) - inNum(b.add)).forEach(x => { if (!by.has(x.add)) by.set(x.add, new Map()); const g = by.get(x.add); g.set(x.m, (g.get(x.m) || []).concat(x.n)); });
+  list.filter(x => x.add && !x.ssg && (!s.imp || x.i)).sort((a, b) => inNum(a.add) - inNum(b.add)).forEach(x => { if (!by.has(x.add)) by.set(x.add, new Map()); const g = by.get(x.add); g.set(x.m, (g.get(x.m) || []).concat(x.n + (x.i === 'yes' && !/impact/i.test(x.n) ? ' (impact)' : ''))); });
   const open = S.addUnk ? ' open' : '';
   return `<div class="adunk${rule ? ' rule' : ''}"><div class="alabel">Don\u2019t know who made it?</div><div class="adsay">${esc(say)}</div>`
     + (by.size > 1 ? `<details data-adunk${open}><summary>See how the makers differ: <span class="nw">${[...by.keys()].slice(0, 1)}"</span> to <span class="nw">${[...by.keys()].pop()}"</span></summary>${[...by].map(([a, ms]) => `<div class="adrow"><b>${esc(a)}"</b><span>${[...ms].map(([m, ns]) => esc(m) + ' <small>' + esc(ns.join('; ')) + '</small>').join('<br>')}</span></div>`).join('')}</details>` : '') + '</div>';
 }
+/** Inches in a sentence, kept on one line: 2-1/2" never breaks after the 2-. */
+const adInches = t => esc(t).replace(/(\d)-(\d+\/)/g, '$1\u2011$2');
 function addCard(x, withTab) {
   const sg = x.less ? '\u2212' : '+', bits = [(x.s || []).length ? (x.s.length > 1 ? x.s.map(v => v + '"').join(', ') : x.s[0] + '"') + (x.d ? ' x ' + x.d : '') : '', x.g || ''].filter(Boolean);
   const big = x.add ? `<div class="adnum">${sg}${esc(x.add)}"</div>` : x.w ? '' : `<div class="adnum ask">${x.old ? 'Measure<br>old glass' : 'Ask the<br>office'}</div>`;
-  return `<div class="nb ad"><div class="adl">${withTab ? `<div class="alabel">${esc(addTab(x.t))}</div>` : ''}<div class="nbtitle">${withTab ? esc(x.m) + ' ' : ''}${esc(x.n)}</div>${bits.length ? `<div class="meta">${esc(bits.join(' \u00b7 '))}</div>` : ''}`
-    + (x.w ? `<div class="adwh"><b>Width ${sg}</b> ${esc(x.w)}<br><b>Height ${sg}</b> ${esc(x.h)}</div>` : '')
+  return `<div class="nb ad"><div class="adl">${withTab ? `<div class="alabel">${esc(addTab(x.t))}</div>` : ''}<div class="nbtitle">${withTab ? esc(x.m) + ' ' : ''}${esc(x.n)}</div><div class="adimp${x.i === 'yes' ? ' yes' : x.i ? '' : ' unk'}">${ADD_IMP[x.i] || 'Impact not confirmed. Read the glass stamp.'}</div>${bits.length ? `<div class="meta">${esc(bits.join(' \u00b7 '))}</div>` : ''}`
+    + (x.w ? `<div class="adwh"><b>Width ${sg}</b> ${adInches(x.w)}<br><b>Height ${sg}</b> ${adInches(x.h)}</div>` : '')
     + (x.how === 'bite' ? '<div class="adwarn">Worked out from the maker\u2019s drawing. Measure the old glass before ordering.</div>' : '')
-    + (x.note ? `<div class="adnote">${esc(x.note)}</div>` : '')
+    + (x.note ? `<div class="adnote">${adInches(x.note)}</div>` : '')
     + (x.says ? `<div class="meta">Maker\u2019s number is ${esc(x.says)}". AGM\u2019s 1/8" is already off.</div>` : '') + `</div>${big}</div>`;
 }
 
@@ -2199,7 +2212,8 @@ async function onTap(a, v, evId, el) {
     case 'nearby': return openNearby();
     case 'find': return openFind();
     case 'adds': return openAdds();
-    case 'adtab': s.tab = S.addTab = v; s.gt = s.sl = ''; renderSheet(); $('#sheet .pane').scrollTop = 0; return;
+    case 'adtab': s.tab = S.addTab = v; s.imp = s.gt = s.sl = ''; renderSheet(); $('#sheet .pane').scrollTop = 0; return;
+    case 'adimp': s.imp = v; s.gt = s.sl = ''; return renderSheet();
     case 'adgt': s.gt = v; return renderSheet();
     case 'adsl': s.sl = v; return renderSheet();
     case 'fmore': { if (s && s.type === 'find') { s.show += 12; renderSheet(); } return; }
