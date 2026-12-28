@@ -3,7 +3,7 @@
 // finished the next time the app is opened. An item leaves the phone only after Google confirms it.
 'use strict';
 
-const VERSION = '2.11';
+const VERSION = '2.12';
 const DOCS = ['Measure sheet', 'Road copy', 'Other'];   // what a scan is (v2.0 - replaces the paperwork photo buttons)
 const UNDO_MS = window.__agmUndo || 5000;   // Undo window: a tap waits this long on the phone before it is sent (Colby 12/7)
 const P = new URLSearchParams(location.search);
@@ -162,7 +162,7 @@ async function loadDay(day, prefetch) {
       const e = new Error('Google sent an incomplete answer'); e.odd = true; throw e;
     }
     S.oddTries = 0;
-    S.meta ={ user: j.user, owner: j.owner, minDay: j.minDay, maxDay: j.maxDay, rooms: j.rooms || [], reasons: j.reasons || [], needs: j.needs || [], crews: j.crews || [], find: !!j.find, newq: !!j.newq, fix: !!j.fix };
+    S.meta ={ user: j.user, owner: j.owner, minDay: j.minDay, maxDay: j.maxDay, rooms: j.rooms || [], reasons: j.reasons || [], needs: j.needs || [], crews: j.crews || [], find: !!j.find, newq: !!j.newq, fix: !!j.fix, meas: !!j.meas };
     await kvSet('meta', S.meta);
     await kvSet(dk(j.day, as), { data: j, at: Date.now() });
     if (S.as === as) {
@@ -414,6 +414,8 @@ async function addPhotos(ev, files, nq) {   // nq: the new quote they are for (v
   }
   if (bad) toast(plural(bad, 'photo') + ' could not be read - please pick ' + (bad === 1 ? 'it' : 'them') + ' again');
 }
+/** Job visits only: he can say which photos are for a measure, so they go in the Measure folder (v2.12, Colby 12/28). */
+const canMark = ev => !!(S.meta.meas && ev && ev.kind !== 'Measure');
 const trayItems = (evId, day) => S.q.filter(i => i.type === 'photo' && i.tray && !i.nq && i.eventId === evId && i.day === (day || S.day));
 async function trayUrl(id) {
   if (S.urls.has(id)) return S.urls.get(id);
@@ -432,8 +434,15 @@ function trayHtml(s) {
   if (s.ready < s.total) h += `<div class="prog">Getting photos ready: ${s.ready} of ${s.total}…</div>`;
   h += `<div class="meta">Tap photos to pick them, then tap a room. Nothing is sent until you tap Send.</div>`;
   h += `<div class="seg"><button data-a="tsel" data-v="all">Pick all</button><button data-a="tsel" data-v="none">Pick none</button></div>`;
-  h += '<div class="tray">' + items.map(i => `<div class="ti${s.sel.has(i.id) ? ' on' : ''}"><button class="tpick" data-a="tpick" data-v="${esc(i.id)}"><img data-u="${esc(i.id)}" alt="" src="${esc(S.urls.get(i.id) || '')}"><span class="troom">${esc(i.room || 'No room')}</span>${s.sel.has(i.id) ? '<span class="tchk">✓</span>' : ''}</button><button class="tdel" data-a="tdel" data-v="${esc(i.id)}" aria-label="Remove">✕</button></div>`).join('') + '</div>';
+  h += '<div class="tray">' + items.map(i => `<div class="ti${s.sel.has(i.id) ? ' on' : ''}"><button class="tpick" data-a="tpick" data-v="${esc(i.id)}"><img data-u="${esc(i.id)}" alt="" src="${esc(S.urls.get(i.id) || '')}"><span class="troom">${i.meas ? '📐 ' : ''}${esc(i.room || (i.meas ? 'Measure' : 'No room'))}</span>${s.sel.has(i.id) ? '<span class="tchk">✓</span>' : ''}</button><button class="tdel" data-a="tdel" data-v="${esc(i.id)}" aria-label="Remove">✕</button></div>`).join('') + '</div>';
   const nSel = items.filter(i => s.sel.has(i.id)).length;
+  const ev = evById(s.evId);
+  if (canMark(ev)) {
+    const on = m => nSel && items.every(i => !s.sel.has(i.id) || !!i.meas === m);
+    h += `<label class="lb">Job or measure?${nSel ? ' For the ' + (nSel === items.length ? 'photos' : plural(nSel, 'picked photo')) : ''}</label>`;
+    if (/\b(re-?)?measure\b/i.test((ev.lines || [])[0] || '')) h += '<div class="meta">The notes say something gets measured on this visit. Mark those as Measure photos.</div>';
+    h += `<div class="pick two">${[['', 'Job photos'], ['1', 'Measure photos']].map(([v, l]) => `<button data-a="tmeas" data-v="${v}" aria-pressed="${!!on(!!v)}"${nSel ? '' : ' disabled'}>${l}</button>`).join('')}</div>`;
+  }
   h += `<label class="lb">${nSel ? 'Room for the ' + (nSel === items.length ? 'photos' : plural(nSel, 'picked photo')) : 'Tap photos above to pick them, then a room'}</label>`;
   h += `<div class="pick">${rooms.map(r => `<button data-a="troom" data-v="${esc(r)}"${nSel ? '' : ' disabled'}>${esc(r)}</button>`).join('')}<button data-a="troom" data-v=""${nSel ? '' : ' disabled'}>No room</button></div>`;
   h += `<div class="typed"><input type="text" id="roomTxt" placeholder="Other room" maxlength="30" autocomplete="off"><button data-a="troomtyped"${nSel ? '' : ' disabled'}>Use</button></div>`;
@@ -560,7 +569,7 @@ async function nqDiscard(s) {
 /** Photos taken with the job's own button that belong to a new quote: the picked ones, or all of them. */
 async function nqFromTray(ev, s) {
   const all = trayItems(ev.id), some = all.filter(i => s.sel.has(i.id)), id = (nqDraft(ev.id) || {}).id || uid();
-  for (const i of some.length ? some : all) { i.nq = id; i.room = ''; await qPut(i); }
+  for (const i of some.length ? some : all) { i.nq = id; i.room = ''; i.meas = false; await qPut(i); }
   S.nqd = S.nqd || {};
   if (!S.nqd[nqKey(ev.id)]) S.nqd[nqKey(ev.id)] = { id };
   await refreshQ(); render();
@@ -1034,7 +1043,7 @@ async function getLinks() {
     try {
       const j = await api('links', {
         day: g[0].day, eventId: g[0].eventId, ticket: g[0].ticket, job: g[0].job, newq: g[0].nqWhat || undefined, origin: location.origin,
-        photos: g.map(p => ({ id: p.id, size: p.size, room: p.room, taken: p.taken, kb: p.kb, fresh: !!p.fresh, tapped: p.tapped, pdf: !!p.pdf }))
+        photos: g.map(p => ({ id: p.id, size: p.size, room: p.room, taken: p.taken, kb: p.kb, fresh: !!p.fresh, tapped: p.tapped, pdf: !!p.pdf, meas: !!p.meas }))
       });
       for (const l of j.links || []) {
         const it = g.find(p => p.id === l.id);
@@ -2343,6 +2352,10 @@ async function onTap(a, v, evId, el) {
     case 'tpick': { if (s.sel.has(v)) s.sel.delete(v); else s.sel.add(v); return renderSheet(); }
     case 'tsel': { s.sel = new Set(v === 'all' ? trayItems(s.evId, s.day).map(i => i.id) : []); return renderSheet(); }
     case 'tdel': { await qDel(v); dropUrl(v); s.sel.delete(v); await refreshQ(); renderSheet(); render(); return; }
+    case 'tmeas': {   // the picked photos stay picked: a room usually comes next
+      for (const it of trayItems(s.evId, s.day).filter(i => s.sel.has(i.id))) { it.meas = !!v; await qPut(it); }
+      await refreshQ(); return renderSheet();
+    }
     case 'troom': case 'troomtyped': {
       const room = a === 'troom' ? v : (($('#roomTxt') || {}).value || '').trim().replace(/[\/\\:*?"<>|]/g, ' ').replace(/\s+/g, ' ').slice(0, 30);
       if (a === 'troomtyped' && !room) { toast('Type the room first'); return; }
