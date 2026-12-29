@@ -1,9 +1,9 @@
-// AGM Crew App v2.11 (12/27/2026) - the phone page. v2.10 12/26/2026, v2.9 12/24/2026, v2.8 12/23/2026, v2.7 12/23/2026, v2.6 12/22/2026, v2.5 12/21/2026, v2.4.1 12/16/2026, v2.4 12/15/2026, v2.3.1 12/15/2026, v2.3 12/14/2026, v2.2 12/12/2026, v2.1 12/9/2026, v2.0 12/7/2026, v1.0 12/5/2026.
+// AGM Crew App v2.13 (12/29/2026) - the phone page. v2.12 12/28/2026, v2.11 12/27/2026, v2.10 12/26/2026, v2.9 12/24/2026, v2.8 12/23/2026, v2.7 12/23/2026, v2.6 12/22/2026, v2.5 12/21/2026, v2.4.1 12/16/2026, v2.4 12/15/2026, v2.3.1 12/15/2026, v2.3 12/14/2026, v2.2 12/12/2026, v2.1 12/9/2026, v2.0 12/7/2026, v1.0 12/5/2026.
 // Every tap is saved on the phone first and sent in the background. Anything not sent yet is
 // finished the next time the app is opened. An item leaves the phone only after Google confirms it.
 'use strict';
 
-const VERSION = '2.12';
+const VERSION = '2.13';
 const DOCS = ['Measure sheet', 'Road copy', 'Other'];   // what a scan is (v2.0 - replaces the paperwork photo buttons)
 const UNDO_MS = window.__agmUndo || 5000;   // Undo window: a tap waits this long on the phone before it is sent (Colby 12/7)
 const P = new URLSearchParams(location.search);
@@ -874,7 +874,7 @@ function itemName(it) {
   if (it.type === 'photo') return ((it.pdf ? 'Scan ' : 'Photo ') + (it.name || '')).trim();
   if (it.kind === 'time') return 'Time ' + it.which + ' ' + (it.clear ? 'cleared' : t12(it.time));
   if (it.kind === 'closeout') return 'Close-out: ' + closeLabel(it.result, it.closeKind);
-  if (it.kind === 'note') return it.ntype === 'Job' ? 'Job note' : 'Note to the office';
+  if (it.kind === 'note') return it.ntype === 'Job' ? 'Job note' : it.ntype === 'Ticket' ? 'Ticket info is wrong' : 'Note to Colby';
   if (it.kind === 'call') return 'Call: ' + (CALLS.find(c => c.v === it.result) || {}).label;
   if (it.kind === 'moveback') return 'Undo the move to today';
   if (it.kind === 'newquote') return 'New quote: ' + it.what;
@@ -1336,7 +1336,7 @@ function card(ev, isToday, isPast) {
   if (needs) chips.push('<span class="chip y">Needs a close-out</span>');
   const nph = (ev.photos || 0) + (p.photos || 0);
   if (nph) chips.push(`<span class="chip">${plural(nph, 'photo')}${p.photos ? ' (' + p.photos + ' sending)' : ''}</span>`);
-  if (ev.notes) chips.push(`<span class="chip">${plural(ev.notes, 'office note')}${p.notes ? ' …' : ''}</span>`);
+  if (ev.notes) chips.push(`<span class="chip">${plural(ev.notes, 'note')} sent${p.notes ? ' …' : ''}</span>`);
   if (!ev.hasFolder) chips.push('<span class="chip">No photo folder</span>');
   (ev.newq || []).forEach(q => chips.push(`<span class="chip">New quote: ${esc(q.what)}${q.pend ? ' …' : ' ✓'}</span>`));
   const nqd = S.as ? null : nqDraft(ev.id);
@@ -1359,7 +1359,8 @@ function card(ev, isToday, isPast) {
       ${future ? '' : `<button class="wide${c ? ' set' : ''}" data-a="close" data-ev="${esc(ev.id)}">${c ? 'Close-out ✓ ' + esc(closeLabel(c.result, c.kind)) + '<br><small>Change</small>' : 'Close-out'}</button>`}
       ${fileBtns}
       <button class="alt" data-a="jnote" data-ev="${esc(ev.id)}">📝 Job note</button>
-      <button class="alt wide" data-a="note" data-ev="${esc(ev.id)}">✉️ Note for the office</button>
+      <button class="alt" data-a="note" data-ev="${esc(ev.id)}">✉️ Note to Colby</button>
+      <button class="alt" data-a="tfix" data-ev="${esc(ev.id)}">⚠️ Ticket info is wrong</button>
       ${S.meta.newq ? `<button class="alt wide" data-a="newq" data-ev="${esc(ev.id)}">➕ New quote<br><small>they want something else priced</small></button>` : ''}
     </div>`}
     ${noRoom && !S.as ? `<button class="link" data-a="roomlater" data-ev="${esc(ev.id)}">${plural(noRoom, 'photo')} ${noRoom === 1 ? 'has' : 'have'} no room - add one</button>` : ''}
@@ -2068,6 +2069,8 @@ function closeSheet() {
 function pickBtns(list, chosen, act) {
   return list.map(r => `<button data-a="${act}" data-v="${esc(r)}" aria-pressed="${chosen.includes(r)}">${esc(r)}</button>`).join('');
 }
+/** Ticket info is wrong (v2.13, Colby 12/29) */
+const TICKET_WRONG = ['Address or unit', 'Name or phone', 'Gate code or key', 'Size or glass', 'Work to do', 'Other'];
 const TALK = '<div class="hint">Tip: tap 🎤 on your keyboard to talk instead of typing.</div>';
 /** Close-out choices by job type (Colby 12/7): measures say Measure complete / Install complete, the rest Job complete. */
 const PICKS = {
@@ -2144,14 +2147,17 @@ function renderSheet() {
   if (!s) { el.hidden = true; el.innerHTML = ''; sheetLock(false); return; }
   let h = '';
   if (s.type === 'close') h = closeHtml(s);
-  else if (s.type === 'note' || s.type === 'jnote') {
+  else if (s.type === 'note' || s.type === 'jnote' || s.type === 'tfix') {
     h = s.type === 'note'
-      ? `<h3>✉️ Note for the office</h3><div class="sub">${esc(s.title)}<br>Emailed to Colby, Doris and Pam. For wrong addresses, contact changes and the like.</div>`
+      ? `<h3>✉️ Note to Colby</h3><div class="sub">${esc(s.title)}<br>Emailed to Colby only, right away. For a problem on this job he should know about today.</div>`
+      : s.type === 'tfix'
+      ? `<h3>⚠️ Ticket info is wrong</h3><div class="sub">${esc(s.title)}<br>Emailed to Colby, Doris and Pam so the ticket gets fixed.</div>
+      <label class="lb">What is wrong?</label><div class="pick">${pickBtns(TICKET_WRONG, s.wrong, 'twrong')}</div><label class="lb" for="txt">What should it say?</label>`
       : `<h3>📝 Job note</h3><div class="sub">${esc(s.title)}<br>Stays with the job - the next crew sees it. Not emailed.</div>`;
-    h += `<textarea id="txt" placeholder="Type the note">${esc(s.note)}</textarea>${TALK}
+    h += `<textarea id="txt" placeholder="${s.type === 'tfix' ? 'The right address, number, size...' : 'Type the note'}">${esc(s.note)}</textarea>${TALK}
       <div class="actions"><button class="alt" data-a="cancel">Cancel</button><button data-a="sendnote">Send</button></div>`;
   } else if (s.type === 'report') {
-    h = `<h3>Report an app problem</h3><div class="sub"><b>Only for trouble with this app.</b> For a problem on a job, use Note for the office on that job.<br>Goes to Colby only. Your last taps, anything still waiting to send, the app version and your signal are added for you.</div>
+    h = `<h3>Report an app problem</h3><div class="sub"><b>Only for trouble with this app.</b> For a problem on a job, use Note to Colby on that job.<br>Goes to Colby only. Your last taps, anything still waiting to send, the app version and your signal are added for you.</div>
       <textarea id="txt" maxlength="2000" placeholder="What did the app do wrong? What did you tap?">${esc(s.note)}</textarea>${TALK}
       <div class="actions"><button class="alt" data-a="cancel">Cancel</button><button data-a="sendreport">Send</button></div>`;
   } else if (s.type === 'time') {
@@ -2212,7 +2218,7 @@ window.addEventListener('popstate', () => { if (S.open) backToList(); });
 async function onTap(a, v, evId, el) {
   const ev = evId ? evById(evId) : null;
   const s = S.sheet;
-  if (S.as && /^(tin|tout|tedit|close|note|jnote|roomlater|scan|tray|newq|fix)$/.test(a)) { toast('Crew tabs are read only'); return; }
+  if (S.as && /^(tin|tout|tedit|close|note|jnote|tfix|roomlater|scan|tray|newq|fix)$/.test(a)) { toast('Crew tabs are read only'); return; }
   switch (a) {
     case 'prev': S.open = null; return goDay(shiftDay(S.day, -1));
     case 'next': S.open = null; return goDay(shiftDay(S.day, 1));
@@ -2329,8 +2335,17 @@ async function onTap(a, v, evId, el) {
     }
     case 'note': if (ev) openSheet({ type: 'note', evId: ev.id, title: ev.title, note: '' }); return;
     case 'jnote': if (ev) openSheet({ type: 'jnote', evId: ev.id, title: ev.title, note: '' }); return;
+    case 'tfix': if (ev) openSheet({ type: 'tfix', evId: ev.id, title: ev.title, wrong: [], note: '' }); return;
+    case 'twrong': { const i = s.wrong.indexOf(v); if (i >= 0) s.wrong.splice(i, 1); else s.wrong.push(v); return renderSheet(); }
     case 'sendnote': {
       const text = s.note.trim();
+      if (s.type === 'tfix') {
+        if (!s.wrong.length) { toast('Pick what is wrong first'); return; }
+        if (!text) { toast('Type what it should say'); return; }
+        const e3 = evById(s.evId); closeSheet();
+        if (e3) return addItem(e3, { kind: 'note', ntype: 'Ticket', note: 'Ticket info wrong (' + s.wrong.join(', ') + '): ' + text }, 'Ticket info is wrong');
+        return;
+      }
       if (!text) { toast('Type the note first'); return; }
       const e2 = evById(s.evId), job = s.type === 'jnote'; closeSheet();
       if (e2) return addItem(e2, { kind: 'note', ntype: job ? 'Job' : 'Office', note: text }, job ? 'Job note' : 'Note');
