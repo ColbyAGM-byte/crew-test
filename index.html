@@ -293,6 +293,11 @@
   button.fusame { display:block; width:100%; } .fuwhen { display:flex; gap:8px; } .fuwhen input { flex:1; min-width:0; width:auto; font:inherit; font-size:16px; border:1px solid var(--line); border-radius:10px; padding:10px; }
   .furow { display:flex; align-items:center; justify-content:space-between; gap:10px; font-size:14px; padding:4px 0; border-top:1px solid var(--line); } .furow button { flex:0 0 auto; }
   #sheet .fwwarn { font-size:15px; } html.big .furow, html.big #sheet .fwwarn { font-size:17px; }
+  /* v2.16: Colby's fixes */
+  .fixes { background:#eef2f7; border:2px solid #b9c7da; border-radius:10px; padding:8px 10px; margin-top:10px; font-size:15px; } .fixes .furow:first-of-type { border-top:0; }
+  .apday { margin:10px 0; } .typed input[type=time] { min-width:0; }
+  .look .nbtop { align-items:flex-start; } .look .nbtitle { margin:2px 0 0; } .lkcrew { background:var(--ink); color:#fff; font-weight:800; font-size:14px; border-radius:8px; padding:3px 9px; }
+  .lksay { margin-top:6px; font-weight:600; color:var(--bad); } .lkb { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; } .lkb button { flex:1 1 auto; }
   html.big body { font-size:19px; }
   html.big button, html.big label.btn, html.big a.btn { font-size:18px; padding:16px 12px; }
   html.big .jrn, html.big .scope, html.big .cname { font-size:20px; } html.big .jrt, html.big .detail, html.big .lines, html.big .mk, html.big .chip { font-size:16px; }
@@ -317,7 +322,7 @@
 <div id="help"><button data-a="report">⚠ Report an app problem</button></div>
 <div id="sheet" hidden></div>
 <div id="toast" hidden></div>
-<script src="job.js?v=2.15"></script>
-<script src="app.js?v=2.15"></script>
+<script src="job.js?v=2.16"></script>
+<script src="app.js?v=2.16"></script>
 </body>
 </html>
