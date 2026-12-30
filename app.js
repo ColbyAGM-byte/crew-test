@@ -3,7 +3,7 @@
 // finished the next time the app is opened. An item leaves the phone only after Google confirms it.
 'use strict';
 
-const VERSION = '2.14';
+const VERSION = '2.15';
 const DOCS = ['Measure sheet', 'Road copy', 'Other'];   // what a scan is (v2.0 - replaces the paperwork photo buttons)
 const UNDO_MS = window.__agmUndo || 5000;   // Undo window: a tap waits this long on the phone before it is sent (Colby 12/7)
 const P = new URLSearchParams(location.search);
@@ -297,7 +297,7 @@ async function undo(id) {
   await qDel(id);
   if (it.kind === 'fuel') { S.fuelDraft = { at: Date.now(), truck: it.truck, other: !fuelTruck(it.truck), where: it.where, wherePicked: true, miles: String(it.miles), start: String(it.start), end: String(it.end), gallons: it.where === 'shop' ? '' : String(it.gallons), note: it.note, late: it.day + it.time < today() + '00:00', day: it.day, time: it.time }; kvSet('fuelDraft', S.fuelDraft).catch(() => {}); await receiptBack(id); }   // back on the form, to fix a number
   // a Time out or close-out taken back: the "Close out now?" / "Next stop" screen that followed it goes too
-  if (S.sheet && u && S.sheet.evId === u.evId && /^(askclose|next)$/.test(S.sheet.type)) closeSheet();
+  if (S.sheet && u && S.sheet.evId === u.evId && /^(askclose|next|order)$/.test(S.sheet.type)) closeSheet();
   await refreshQ(); render(); if (S.sheet) renderSheet();
   toast('Undone');
 }
@@ -1173,6 +1173,13 @@ function renderBar() {
 }
 /** " by Cody" after a time: the men on a job share one Time in and one Time out (v2.9, Colby 12/24). Blank on older times. */
 const byName = name => name ? ' by ' + esc(String(name).trim().split(/\s+/)[0]) : '';
+/** Why a typed time looks wrong, or '' (v2.15, Colby 12/30: a Time in saved as 9:05 PM made a job run minus 325 minutes). */
+function oddTime(ev, which, val, day) {
+  const tin = which === 'in' ? val : ev.tin, tout = which === 'out' ? val : ev.tout;
+  if (tin && tout && minsOf(tout) < minsOf(tin)) return `Time out ${t12(tout)} is before Time in ${t12(tin)}.`;
+  if (day === today() && minsOf(val) > minsOf(hhmmNow())) return `${t12(val)} is later than it is now.`;
+  return '';
+}
 function timeBtn(ev, which, canTap) {
   const v = which === 'in' ? ev.tin : ev.tout, label = which === 'in' ? 'Time in' : 'Time out';
   const by = byName(which === 'in' ? ev.tinBy : ev.toutBy).trim();
@@ -2344,11 +2351,15 @@ function renderSheet() {
   } else if (s.type === 'time') {
     h = `<h3>${s.which === 'in' ? 'Time in' : 'Time out'}</h3><div class="sub">${esc(s.title)}<br>${esc(dayLabel(s.day))}</div>
       <input type="time" id="tval" value="${esc(s.value)}">
+      ${s.odd ? `<div class="nudge">${esc(s.odd)} Check AM and PM. To keep it anyway, tap Save again.</div>` : ''}
       <div class="actions"><button class="alt" data-a="cancel">Cancel</button><button data-a="savetime">Save</button></div>
       ${s.had ? `<button class="link danger" data-a="cleartime">Clear this ${s.which === 'in' ? 'Time in' : 'Time out'} (tapped on the wrong job)</button>` : ''}`;
   } else if (s.type === 'askclose') {
     h = `<h3>Time out ${esc(t12(s.time))} saved</h3><div class="sub">${esc(s.title)}</div><div class="meta">Close out the job now?</div>
       <div class="actions"><button class="alt" data-a="cancel">Later</button><button data-a="close" data-ev="${esc(s.evId)}">Close out</button></div>`;
+  } else if (s.type === 'order') {   // the tap itself is saved; the other time is the wrong one (v2.15)
+    h = `<h3>Check the Time in</h3><div class="sub">${esc(s.title)}</div><div class="nudge">Time out ${esc(t12(s.time))} is saved, but the Time in says ${esc(t12(s.tin))}, which is later. Is it AM or PM?</div>
+      <div class="actions"><button class="alt" data-a="cancel">Leave it</button><button data-a="tedit" data-v="in" data-ev="${esc(s.evId)}">Fix the Time in</button></div>`;
   } else if (s.type === 'far') {
     h = `<h3>You're not at this address</h3><div class="sub">${esc(s.title)}</div><div class="meta">The phone is more than about 1/4 mile from this job. Is this the job you're at?</div>
       <div class="actions"><button class="alt" data-a="cancel">Cancel</button><button data-a="herego" data-ev="${esc(s.evId)}">Time in anyway</button></div>`;
@@ -2464,10 +2475,11 @@ async function onTap(a, v, evId, el) {
         if (pos && miles({ lat: pos.coords.latitude, lng: pos.coords.longitude }, ev) > 0.25) { openSheet({ type: 'far', evId: ev.id, title: ev.title }); return; }
       }
       await addItem(ev, { kind: 'time', which, time: now, changed: false }, (which === 'in' ? 'Time in ' : 'Time out ') + t12(now));
-      if (which === 'out' && !ev.close) openSheet({ type: 'askclose', evId: ev.id, title: ev.title, time: now });   // Colby 12/7
+      if (which === 'out' && ev.tin && minsOf(now) < minsOf(ev.tin)) openSheet({ type: 'order', evId: ev.id, title: ev.title, time: now, tin: ev.tin });
+      else if (which === 'out' && !ev.close) openSheet({ type: 'askclose', evId: ev.id, title: ev.title, time: now });   // Colby 12/7
       return;
     }
-    case 'tedit': if (ev) openSheet({ type: 'time', evId: ev.id, title: ev.title, which: v, day: S.day, value: (v === 'in' ? ev.tin : ev.tout) || hhmmNow(), had: !!(v === 'in' ? ev.tin : ev.tout) }); return;
+    case 'tedit': if (ev) openSheet({ type: 'time', closeAsk: s && s.type === 'order' ? s.time : '', evId: ev.id, title: ev.title, which: v, day: S.day, value: (v === 'in' ? ev.tin : ev.tout) || hhmmNow(), had: !!(v === 'in' ? ev.tin : ev.tout) }); return;
     case 'cleartime': {   // Colby 12/7: fix a wrong tap after the Undo is gone
       const e2 = evById(s.evId), keep = s; closeSheet();
       if (e2 && keep.day === S.day) return addItem(e2, { kind: 'time', which: keep.which, time: '', clear: true, changed: true }, (keep.which === 'in' ? 'Time in' : 'Time out') + ' cleared');
@@ -2483,8 +2495,11 @@ async function onTap(a, v, evId, el) {
       const val = ($('#tval') || {}).value || '';
       if (!/^\d{1,2}:\d{2}/.test(val)) { toast('Pick a time first'); return; }
       const e2 = evById(s.evId); const keep = s;
+      const odd = e2 && s.oddVal !== val ? oddTime(e2, s.which, val, s.day) : '';
+      if (odd) { s.value = s.oddVal = val; s.odd = odd; return renderSheet(); }   // asks once for each time typed, never blocks
       closeSheet();
-      if (e2 && keep.day === S.day) return addItem(e2, { kind: 'time', which: keep.which, time: val.slice(0, 5), changed: true }, (keep.which === 'in' ? 'Time in ' : 'Time out ') + t12(val));
+      if (e2 && keep.day === S.day) await addItem(e2, { kind: 'time', which: keep.which, time: val.slice(0, 5), changed: true }, (keep.which === 'in' ? 'Time in ' : 'Time out ') + t12(val));
+      if (e2 && keep.closeAsk && !e2.close && keep.day === S.day) openSheet({ type: 'askclose', evId: e2.id, title: e2.title, time: keep.closeAsk });   // back to where the Time out left off
       return;
     }
     case 'close': {
@@ -2522,7 +2537,8 @@ async function onTap(a, v, evId, el) {
         invoice: P0.result === 'Partly' || (P0.result === 'Done' && P0.kind !== 'Measure') ? k.invoice.trim() : '', crewNote: k.crewNote.trim(),
         reason: cancel ? k.reason : '', detail: cancel ? k.detail.trim() : '', nextStep: cancel ? k.next : '', asked: cancel && k.next === 'Customer gave a new date' ? k.asked.trim() : '' },
         'Close-out (' + closeLabel(P0.result, P0.kind) + ')');
-      if (S.day === today() && !S.as) openSheet({ type: 'next', evId: e2.id });   // Colby 12/7: where to next
+      if (fill && e2.tin && minsOf(fill) < minsOf(e2.tin)) openSheet({ type: 'order', evId: e2.id, title: e2.title, time: fill, tin: e2.tin });
+      else if (S.day === today() && !S.as) openSheet({ type: 'next', evId: e2.id });   // Colby 12/7: where to next
       return;
     }
     case 'note': if (ev) openSheet({ type: 'note', evId: ev.id, title: ev.title, note: '' }); return;
