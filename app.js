@@ -1,9 +1,9 @@
-// AGM Crew App v2.14 (12/30/2026) - the phone page. v2.13 12/29/2026, v2.12 12/28/2026, v2.11 12/27/2026, v2.10 12/26/2026, v2.9 12/24/2026, v2.8 12/23/2026, v2.7 12/23/2026, v2.6 12/22/2026, v2.5 12/21/2026, v2.4.1 12/16/2026, v2.4 12/15/2026, v2.3.1 12/15/2026, v2.3 12/14/2026, v2.2 12/12/2026, v2.1 12/9/2026, v2.0 12/7/2026, v1.0 12/5/2026.
+// AGM Crew App v2.16 (12/30/2026) - the phone page. v2.15 12/30/2026, v2.14 12/30/2026, v2.13 12/29/2026, v2.12 12/28/2026, v2.11 12/27/2026, v2.10 12/26/2026, v2.9 12/24/2026, v2.8 12/23/2026, v2.7 12/23/2026, v2.6 12/22/2026, v2.5 12/21/2026, v2.4.1 12/16/2026, v2.4 12/15/2026, v2.3.1 12/15/2026, v2.3 12/14/2026, v2.2 12/12/2026, v2.1 12/9/2026, v2.0 12/7/2026, v1.0 12/5/2026.
 // Every tap is saved on the phone first and sent in the background. Anything not sent yet is
 // finished the next time the app is opened. An item leaves the phone only after Google confirms it.
 'use strict';
 
-const VERSION = '2.15';
+const VERSION = '2.16';
 const DOCS = ['Measure sheet', 'Road copy', 'Other'];   // what a scan is (v2.0 - replaces the paperwork photo buttons)
 const UNDO_MS = window.__agmUndo || 5000;   // Undo window: a tap waits this long on the phone before it is sent (Colby 12/7)
 const P = new URLSearchParams(location.search);
@@ -162,7 +162,7 @@ async function loadDay(day, prefetch) {
       const e = new Error('Google sent an incomplete answer'); e.odd = true; throw e;
     }
     S.oddTries = 0;
-    S.meta ={ user: j.user, owner: j.owner, minDay: j.minDay, maxDay: j.maxDay, rooms: j.rooms || [], reasons: j.reasons || [], needs: j.needs || [], crews: j.crews || [], find: !!j.find, newq: !!j.newq, fix: !!j.fix, meas: !!j.meas, fuel: !!j.fuel };
+    S.meta ={ user: j.user, owner: j.owner, minDay: j.minDay, maxDay: j.maxDay, rooms: j.rooms || [], reasons: j.reasons || [], needs: j.needs || [], crews: j.crews || [], find: !!j.find, newq: !!j.newq, fix: !!j.fix, meas: !!j.meas, fuel: !!j.fuel, admin: !!j.admin };
     await kvSet('meta', S.meta);
     await kvSet(dk(j.day, as), { data: j, at: Date.now() });
     if (S.as === as) {
@@ -171,7 +171,7 @@ async function loadDay(day, prefetch) {
       if (j.day === S.day) { S.data = j; S.at = Date.now(); S.err = ''; }
       refreshCounts(j, as);
       if (!as && !prefetch) setTimeout(() => checkHere(), 500);
-      if (!prefetch) setTimeout(() => { loadAdds(); loadFuel(); }, 1500);   // the measuring list, ready before he loses signal
+      if (!prefetch) setTimeout(() => { loadAdds(); loadFuel(); loadLooks(); }, 1500);   // the measuring list, ready before he loses signal
     }
     if (asked < S.lastConfirm && !prefetch && !as) setTimeout(() => loadDay(S.day, true).then(() => showCached()), 300);
   } catch (e) {
@@ -257,8 +257,9 @@ function applyItem(data, it, pending) {
     if (!it.photoIds || !it.photoIds.length) ev.noRoom = 0; else ev.noRoom = Math.max(0, (ev.noRoom || 0) - it.photoIds.length);
   }
 }
-async function confirmItem(it) {
+async function confirmItem(it, res) {
   S.lastConfirm = Date.now();
+  if (res && res.fixed) return;   // Colby already fixed it: his stays, and findAnswer says so (v2.16)
   const c = await kvGet('day:' + it.day);
   if (c) { applyItem(c.data, it, false); await kvSet('day:' + it.day, c); if (it.day === S.day) S.data = c.data; }
 }
@@ -886,9 +887,9 @@ function itemName(it) {
   if (it.kind === 'fuelremove') return 'Fuel fill-up taken back';
   return 'Room ' + it.room + ' on photos';
 }
-async function logSent(it) {
+async function logSent(it, res) {
   const waited = Math.max(0, Math.round((Date.now() - Date.parse(it.tapped)) / 1000));
-  S.log.unshift({ t: Date.now(), d: itemName(it) + (it.job ? ' - ' + String(it.job).slice(0, 40) : '') + ' (' + waited + ' s)' });
+  S.log.unshift({ t: Date.now(), d: (res && res.fixed ? 'NOT used: ' : '') + itemName(it) + (it.job ? ' - ' + String(it.job).slice(0, 40) : '') + ' (' + waited + ' s)' });
   S.log = S.log.slice(0, 200);
   await kvSet('log', S.log);
 }
@@ -903,7 +904,7 @@ async function sendOps() {
   if (!ops.length) return;
   try {
     const j = await api('save', { items: opItems(ops) });
-    for (const id of j.saved || []) { const it = ops.find(o => o.id === id); await qDel(id); if (it) { await confirmItem(it); await logSent(it); await findAnswer(it, (j.results || {})[id]); } }
+    for (const id of j.saved || []) { const it = ops.find(o => o.id === id); await qDel(id); if (it) { const res = (j.results || {})[id]; await confirmItem(it, res); await logSent(it, res); await findAnswer(it, res); } }
     for (const f of j.failed || []) { const it = ops.find(o => o.id === f.id); if (it) { backoff(it, f.error, 'saving'); await qPut(it); } }
     if (!(j.failed || []).length) S.lastErr = '';
     if ((j.saved || []).length === 25) again = true;
@@ -948,7 +949,7 @@ function sendOnLeave() {
   p.then(r => r.json())
     .then(async j => {
       if (!j || !j.ok) throw new Error((j && j.error) || 'Google said no');
-      for (const id of j.saved || []) { const it = batch.find(o => o.id === id); await qDel(id); if (it) { await confirmItem(it); await logSent(it); await findAnswer(it, (j.results || {})[id]); } }
+      for (const id of j.saved || []) { const it = batch.find(o => o.id === id); await qDel(id); if (it) { const res = (j.results || {})[id]; await confirmItem(it, res); await logSent(it, res); await findAnswer(it, res); } }
       // a failed item stays on the phone; the usual sender retries it
     })
     .catch(() => { /* still on the phone - sent when the app is open again */ })
@@ -1153,7 +1154,7 @@ function renderBar() {
   if (S.as && KEY && DEPLOY) {
     const mine = S.q.length ? ` <span class="vmine">(yours: sending ${plural(S.q.length, 'item')})</span>` : '';
     bar.className = 'view';
-    bar.innerHTML = `<div>Viewing ${esc(crewLabel())}'s app - read only${mine}</div><div class="vsub">${esc(S.vw ? seenLine(S.vw.seen) : 'Loading…')}</div>`;
+    bar.innerHTML = `<div>Viewing ${esc(crewLabel())}'s app - ${S.meta.admin ? 'tap Fix on a job to change it' : 'read only'}${mine}</div><div class="vsub">${esc(S.vw ? seenLine(S.vw.seen) : 'Loading…')}</div>`;
     return;
   }
   if (!KEY || !DEPLOY) { bar.className = 'bad'; bar.textContent = 'This link is missing its key. Open the link Colby sent you.'; return; }
@@ -1182,10 +1183,10 @@ function oddTime(ev, which, val, day) {
 }
 function timeBtn(ev, which, canTap) {
   const v = which === 'in' ? ev.tin : ev.tout, label = which === 'in' ? 'Time in' : 'Time out';
-  const by = byName(which === 'in' ? ev.tinBy : ev.toutBy).trim();
+  const by = byName(which === 'in' ? ev.tinBy : ev.toutBy).trim(), fx = heldFix(ev, which === 'in' ? 'Time in' : 'Time out');
   const u = !S.as && undoFor(ev.id, which);
   if (v && u) return `<button class="set undo" data-a="undo" data-v="${esc(u.id)}">${which === 'in' ? 'In' : 'Out'} ${esc(t12(v))} ✓<br><small>Undo</small></button>`;
-  if (v) return `<button class="set" data-a="tedit" data-v="${which}" data-ev="${esc(ev.id)}">${which === 'in' ? 'In' : 'Out'} ${esc(t12(v))}${ev.pend && ev.pend[which] ? ' …' : ' ✓'}<br><small>${by ? by + ' · ' : ''}Change</small></button>`;
+  if (v) return `<button class="set" data-a="tedit" data-v="${which}" data-ev="${esc(ev.id)}">${which === 'in' ? 'In' : 'Out'} ${esc(t12(v))}${ev.pend && ev.pend[which] ? ' …' : ' ✓'}<br><small>${fx ? 'changed by ' + esc(fx.by) : (by ? by + ' · ' : '') + 'Change'}</small></button>`;
   if (canTap) return `<button data-a="t${which}" data-ev="${esc(ev.id)}">${label}<br><small>tap = now</small></button>`;
   return `<button class="alt" data-a="tedit" data-v="${which}" data-ev="${esc(ev.id)}">${label}<br><small>type a time</small></button>`;
 }
@@ -1366,9 +1367,9 @@ function card(ev, isToday, isPast) {
     ${p.tray && !S.as ? `<button class="traynote" data-a="tray" data-ev="${esc(ev.id)}">📤 ${plural(p.tray, 'photo')} not sent yet - tap to finish and Send</button>` : ''}
     ${nqd ? `<button class="traynote" data-a="newq" data-ev="${esc(ev.id)}">➕ New quote${nqd.what ? ' "' + esc(nqd.what) + '"' : ''} not sent yet - tap to finish and Send</button>` : ''}
     ${chips.length ? `<div class="chips">${chips.join('')}</div>` : ''}
-    ${S.as ? (future ? '' : roLine(ev)) : `<div class="btns">
+    ${S.as ? (future ? '' : roLine(ev) + fixBtns(ev)) : `<div class="btns">
       ${future ? '' : timeBtn(ev, 'in', isToday) + timeBtn(ev, 'out', isToday)}
-      ${future ? '' : `<button class="wide${c ? ' set' : ''}" data-a="close" data-ev="${esc(ev.id)}">${c ? 'Close-out ✓ ' + esc(closeLabel(c.result, c.kind)) + '<br><small>Change</small>' : 'Close-out'}</button>`}
+      ${future ? '' : `<button class="wide${c ? ' set' : ''}" data-a="close" data-ev="${esc(ev.id)}">${c ? 'Close-out ✓ ' + esc(closeLabel(c.result, c.kind)) + '<br><small>' + (heldFix(ev, 'Close-out') ? 'changed by ' + esc(heldFix(ev, 'Close-out').by) : 'Change') + '</small>' : 'Close-out'}</button>`}
       ${fileBtns}
       <button class="alt" data-a="jnote" data-ev="${esc(ev.id)}">📝 Job note</button>
       <button class="alt" data-a="note" data-ev="${esc(ev.id)}">✉️ Note to Colby</button>
@@ -1379,6 +1380,7 @@ function card(ev, isToday, isPast) {
     ${p.fix && !S.as ? `<div class="meta">Fixing ${plural(p.fix, 'file')} sent by mistake…</div>` : ''}
     ${S.meta.fix && ev.mine && !S.as ? `<button class="link" data-a="fix" data-ev="${esc(ev.id)}">Sent a photo or scan by mistake?</button>` : ''}
     ${ev.movedFrom && isToday && !S.as && !ev.tin && !ev.close ? `<button class="link" data-a="fback" data-ev="${esc(ev.id)}">Moved up from ${esc(dayLabel(ev.movedFrom))} - undo the move</button>` : ''}
+    ${fixesBox(ev)}
     ${jobBody(ev)}
   </div>`;
 }
@@ -1453,6 +1455,7 @@ function renderMain() {
   h = `<div class="dayname">${esc(dayLabel(S.day))}${isToday ? ' - Today' : ''}</div>` + undoLine();
   if (S.meta.fuel && !S.as) h += fuelBtn();
   if (S.meta.owner && !S.as) h += '<button class="nearbyB" data-a="nearby">📍 Nearby measures</button>';
+  if (S.meta.admin && !S.as) h += looksBtn();
   if (!v) {
     h += `<div class="msg">${S.err ? 'No signal - this day has not been loaded on this phone yet.<br><small>' + esc(S.err) + '</small>' : 'Loading the calendar…'}</div>`;
   } else {
@@ -1472,6 +1475,7 @@ function renderMain() {
         : `<div class="row"><b>${esc(t12(e.start))}${e.end ? ' – ' + esc(t12(e.end)) : ''}</b> ${esc(e.title)}${e.where ? ' · <a data-map="' + esc(e.where) + '" href="' + esc(mapsLink(e.where)) + '" target="_blank" rel="noopener">' + esc(e.where) + '</a>' : ''}</div>`;
     });
   }
+  if (S.as && S.meta.admin && v) h += fillsBox(v.fills || []);
   if (isToday && v && S.meta.find) h += '<button class="nearbyB findB" data-a="find">🔎 Find more work</button>';
   h += ADDS_BTN;
   const sentToday = S.log.filter(l => ymd(new Date(l.t)) === t);
@@ -1956,6 +1960,12 @@ function backHtml(s) {
 }
 /** Google's answer to a call result or an Undo. A job that could not be moved stays on the list until he taps OK. */
 async function findAnswer(it, res) {
+  if (res && res.fixed) {   // it stays on the list until he taps OK
+    S.fwNo = (S.fwNo || []).filter(x => x.id !== it.id).concat({ id: it.id, d: today(), job: it.job || 'Fuel', msg: res.msg }).slice(-5);
+    await kvSet('fwNo', S.fwNo);
+    setTimeout(() => { if (S.day === it.day && !S.as) loadDay(S.day); if (/^fuel/.test(it.kind)) loadFuel(true); }, 200);
+    return;
+  }
   if (it.kind === 'fix') return fixAnswer(it, res);
   if (/^fuel/.test(it.kind)) return loadFuel(true);
   if (it.kind !== 'call' && it.kind !== 'moveback') return;
@@ -2247,6 +2257,218 @@ async function fuelRemove(id, el) {
   renderSheet();
 }
 
+/* ---------- Colby's fixes (v2.16, Colby 12/30) ----------
+   On a crew tab Colby can change what the man entered, on any day; "Needs a look" lists what seems wrong in the last week.
+   A fix goes straight to Google and needs signal, so he sees at once that it went through: nothing waits on his phone.
+   Google keeps the old value for Undo and doesn't let the man's phone write over a fix. */
+/** Colby's fix of a time or close-out that is still set. After he cleared one, the man enters it again as usual. */
+const heldFix = (ev, what) => (ev.fixes || []).filter(f => f.what === what).slice(-1).filter(f => !f.empty)[0] || null;
+/** On the job, for the man and for Colby: what was changed. Only Colby gets Undo. */
+function fixesBox(ev) {
+  const list = ev.fixes || [];
+  if (!list.length) return '';
+  const own = S.as && S.meta.admin;
+  return `<div class="fixes"><div class="alabel">✏️ Changed by ${esc(list[list.length - 1].by)}</div>${list.map(f => `<div class="furow"><span>${esc(f.text)}</span>${own ? `<button class="link" data-a="aUndo" data-v="${esc(f.id)}" data-day="${esc(S.day)}">Undo</button>` : ''}</div>`).join('')}</div>`;
+}
+function fixBtns(ev) {
+  if (!S.meta.admin) return '';
+  return `<div class="btns"><button data-a="aTime" data-ev="${esc(ev.id)}">✏️ Fix times</button><button data-a="aCloseOpen" data-ev="${esc(ev.id)}">✏️ ${ev.close ? 'Fix close-out' : 'Close it out'}</button>
+    ${ev.photos ? `<button class="wide" data-a="aPhotos" data-ev="${esc(ev.id)}">✏️ Fix photos and scans</button>` : ''}</div>`;
+}
+function fillsBox(list) {
+  if (!list.length) return '';
+  return `<div class="card fills"><b>⛽ Fuel he logged</b>${list.map((f, i) => `<div class="furow"><span>${esc(fillText(f))}${f.check ? `<br><small>${esc(f.check)}</small>` : ''}</span><button class="link" data-a="aFuel" data-v="${i}">Fix</button></div>`).join('')}</div>`;
+}
+const fillText = f => `${t12(f.time)}, truck ${f.truck}, ${fuelNum(f.gal || 0)} gal, ${f.miles == null ? 'no' : fuelNum(f.miles)} miles` + (f.shop ? `, meter ${f.start == null ? '?' : fuelNum(f.start)} to ${f.end == null ? '?' : fuelNum(f.end)}` : ', gas station');
+
+/** Sends one fix. The same tap sent again keeps its id, so it is never done twice; anything changed gets a new one. */
+async function adminSend(s, body, msg) {
+  if (s.busy) return;
+  const sig = JSON.stringify(body);
+  if (s.sig !== sig) { s.sig = sig; s.sendId = uid(); }
+  s.busy = true; s.err = ''; if (S.sheet === s) renderSheet();
+  try {
+    const j = await api('admin', Object.assign({ id: s.sendId }, body), 60000);
+    s.busy = false; s.sig = '';
+    if (S.sheet === s && s.type !== 'looks') { if (s.back) { S.sheet = s.back; renderSheet(); } else closeSheet(); }
+    toast(j.msg || msg);
+    loadLooks(true); loadFuel(true);
+    if (S.as || body.do === 'undo') loadDay(S.day);
+    return true;
+  } catch (e) {
+    s.busy = false;
+    s.err = navigator.onLine === false ? 'No signal. A fix needs signal, so nothing was changed.' : /too long|no answer|fetch|network|load failed/i.test(e.message || '') ? 'No answer from Google. Tap Save again: it is never done twice.' : String(e.message || e);
+    if (S.sheet === s) renderSheet(); else toast(s.err);
+    return false;
+  }
+}
+const admErr = s => s.err ? `<div class="flag">${esc(s.err)}</div>` : '';
+function admFoot(s, act, off) {
+  const a = act === 'aclose' ? 'aCloseSave' : act;
+  return admErr(s) + `<div class="actions"><button class="alt" data-a="aBack">Cancel</button><button data-a="${a}"${off || s.busy ? ' disabled' : ''}>${s.busy ? 'Saving…' : s.sure ? 'Save anyway' : 'Save'}</button></div>` +
+    (act === 'aclose' && s.had ? `<button class="link danger" data-a="aReopen"${s.busy ? ' disabled' : ''}>Take the close-out off, so he closes it out again</button>` : '') +
+    '<div class="hint">He sees that you changed it. No email goes out, and the old one is kept for Undo.</div>';
+}
+/** The job a fix is for: j has {who, crew, day, eventId, title, ticket, tin, tout, close, closeId}, from a crew tab or from the list. */
+const admJob = ev => ({ who: S.as, crew: crewLabel(), day: S.day, eventId: ev.id, title: ev.title, ticket: ev.ticket || '', tin: ev.tin || '', tout: ev.tout || '', close: ev.close || null, closeId: (ev.close || {}).id || '', measure: isMeasureEv(ev) });
+const admBase = j => ({ who: j.who, day: j.day, eventId: j.eventId, ticket: j.ticket, job: j.title });
+function openAtime(j, back) { openSheet({ type: 'atime', j, back, in: j.tin, out: j.tout, sure: '' }); }
+function atimeHtml(s) {
+  const box = (id, k, label, was) => `<label class="lb" for="${id}">${label} <span class="pl">${was ? 'now ' + esc(t12(was)) : 'nothing entered'}</span></label><div class="typed"><input type="time" id="${id}" value="${esc(s[k])}"><button class="alt" data-a="aClear" data-v="${k}"${s[k] ? '' : ' disabled'}>Clear</button></div>`;
+  return `<h3>Fix times</h3><div class="sub">${esc(s.j.title)}<br>${esc(s.j.crew)}, ${esc(dayLabel(s.j.day))}</div>${box('atin', 'in', 'Time in', s.j.tin)}${box('atout', 'out', 'Time out', s.j.tout)}
+    ${s.sure ? `<div class="nudge">${esc(s.sure)} Check AM and PM.</div>` : ''}${admFoot(s, 'aTimeSave')}`;
+}
+function openAclose(j, back) {
+  const c = j.close || {}, r0 = /^(.*?)(?: - (.*))?$/.exec(c.reason || '') || [], measure = !!j.measure || c.kind === 'Measure' || c.kind === 'Install on measure' || /\bmeasure\b/i.test(j.title);
+  openSheet({ type: 'close', adm: j, back, day: j.day, title: j.title, measure, pick: pickOf(c, measure), why: (c.why || []).slice(), needs: (c.needs || []).slice(), hours: c.hours || 1, men: c.men || 2, note: c.note || '',
+    invoice: '', crewNote: '', reason: r0[1] || '', detail: r0[2] || '', next: c.next || '', asked: c.asked || '', photos: 1, had: !!j.close });
+}
+function acloseSave(s) {
+  const P0 = PICKS[s.pick]; if (!P0) return;
+  const plain = P0.result === 'Done' || P0.result === 'Canceled', cancel = P0.result === 'Canceled';
+  return adminSend(s, Object.assign(admBase(s.adm), { do: 'close', was: s.adm.closeId, result: P0.result, closeKind: P0.kind || (s.measure ? 'Measure' : 'Job'), why: plain ? [] : s.why, needs: plain ? [] : s.needs,
+    hours: plain ? null : s.hours, men: plain ? null : s.men, note: s.note.trim(), reason: cancel ? s.reason : '', detail: cancel ? s.detail.trim() : '', nextStep: cancel ? s.next : '', asked: cancel && s.next === 'Customer gave a new date' ? s.asked.trim() : '' }), 'Close-out fixed');
+}
+
+/* Photos and scans: any man's, any day, to any crew's job on any day, or off the job. */
+async function openAphotos(j) {
+  const s = { type: 'aphotos', j, files: null, sel: new Set(), to: null, toWho: j.who, toDay: j.day, jobs: null, err: '', loadErr: '' };
+  openSheet(s); aphotosJobs(s);
+  try {
+    s.files = (await api('admin', { do: 'files', day: j.day, eventId: j.eventId }, 45000)).files || [];
+    if (S.sheet !== s) return;
+    renderSheet();
+    const need = s.files.map(f => f.id).filter(id => !S.thumbs.has(id));
+    for (let i = 0; i < need.length && S.sheet === s; i += 12) {
+      try {
+        const r = await api('admin', { do: 'thumbs', day: j.day, eventId: j.eventId, ids: need.slice(i, i + 12), size: 400 }, 60000);
+        (r.thumbs || []).forEach(t => { if (!t.data) return; S.thumbs.set(t.id, t.data); const im = document.querySelector('#sheet img[data-id="' + t.id + '"]'); if (im) im.src = t.data; });
+      } catch (e) { /* the rest stay grey */ }
+    }
+  } catch (e) { if (S.sheet === s) { s.loadErr = 'Could not load them (' + (e.message || e) + '). Try again in a moment.'; renderSheet(); } }
+}
+/** The jobs he can move them to: the picked crew's on the picked day. */
+async function aphotosJobs(s) {
+  const who = s.toWho, day = s.toDay;
+  s.to = s.to === '' ? '' : null; s.jobs = null; s.jobErr = ''; renderSheet();
+  let jobs = null;
+  try { jobs = ((await api('day', { date: day, as: who }, 30000)).events || []).filter(e => e.job && !(e.id === s.j.eventId)).map(e => ({ id: e.id, title: e.title, stop: e.stop })); } catch (e) { s.jobErr = 'Could not load that day. Pick it again.'; }
+  if (S.sheet !== s || s.toWho !== who || s.toDay !== day) return;
+  s.jobs = jobs; renderSheet();
+}
+function aphotosHtml(s) {
+  let h = `<h3>Fix photos and scans</h3><div class="sub">${esc(s.j.title)}<br>${esc(s.j.crew)}, ${esc(dayLabel(s.j.day))}</div>`;
+  const close = '<div class="actions"><button class="alt" data-a="cancel">Close</button></div>';
+  if (!s.files) return h + `<div class="msg">${esc(s.loadErr || 'Loading what was sent…')}</div>` + close;
+  if (!s.files.length) return h + '<div class="msg">Nothing was sent from this visit.</div>' + close;
+  const sel = s.files.filter(f => s.sel.has(f.pid)), what = whatFiles(sel.length, sel.filter(f => f.pdf).length);
+  h += '<div class="meta">Tap the ones that are wrong.</div><div class="tray fix">' + s.files.map(f => {
+    const on = s.sel.has(f.pid);
+    return `<div class="ti${on ? ' on' : ''}"><button class="tpick" data-a="aPick" data-v="${esc(f.pid)}" aria-pressed="${on}" aria-label="${esc(f.name)}"><img data-id="${esc(f.id)}" alt="" src="${S.thumbs.get(f.id) || ''}">${on ? '<span class="tchk">✓</span>' : ''}<span class="troom">${f.pdf ? '📄 ' : ''}${esc(f.room || 'No room')} · ${esc(f.by)} ${esc(clock(f.t))}</span></button></div>`;
+  }).join('') + '</div>';
+  h += `<div class="fixto"><button data-a="aTo" data-v="" aria-pressed="${s.to === ''}"><small>Wrong paper or photo</small>Take ${sel.length === 1 ? 'it' : 'them'} off this job</button></div>
+    <label class="lb">Or move to a job of</label><div class="pick">${(S.meta.crews || []).map(c => `<button data-a="aWho" data-v="${esc(c.id)}" aria-pressed="${s.toWho === c.id}">${esc(c.label)}</button>`).join('')}</div>
+    <div class="fuwhen apday"><input type="date" id="apday" aria-label="Day of the job" value="${esc(s.toDay)}"></div><div class="fixto">` +
+    (s.jobErr ? `<div class="meta">${esc(s.jobErr)}</div>` : !s.jobs ? '<div class="meta">Loading that day…</div>' : !s.jobs.length ? '<div class="meta">No other jobs that day.</div>'
+      : s.jobs.map(e => `<button data-a="aTo" data-v="${esc(e.id)}" aria-pressed="${s.to === e.id}"><small>Stop ${e.stop}</small>${esc(e.title)}</button>`).join('')) + '</div>';
+  const ready = sel.length && s.to != null;
+  return h + admErr(s) + `<div class="actions"><button class="alt" data-a="cancel">Cancel</button><button data-a="aPhotosSave"${ready && !s.busy ? '' : ' disabled'}>${s.busy ? 'Saving…' : !sel.length ? 'Tap the wrong ones' : s.to == null ? 'Pick where' : s.to ? 'Move ' + what : 'Take off ' + what}</button></div><div class="hint">Nothing is deleted. You can undo it.</div>`;
+}
+function aphotosSave(s) {
+  const job = s.to ? (s.jobs || []).find(e => e.id === s.to) : null;
+  if (!s.sel.size || s.to == null || (s.to && !job)) return;
+  return adminSend(s, Object.assign(admBase(s.j), { do: 'photos', photoIds: [...s.sel], to: s.to, toWho: s.toWho, toDay: s.toDay, toJob: job ? job.title : '' }), job ? 'Moved' : 'Taken off');
+}
+
+/* Fuel */
+const AF_BOXES = { aftruck: 'truck', afmiles: 'miles', afstart: 'start', afend: 'end', afgals: 'gallons' };
+function openAfuel(f, crew, back) { const t = x => x == null ? '' : String(x); openSheet({ type: 'afuel', f, crew, back, truck: f.truck, miles: t(f.miles), start: t(f.start), end: t(f.end), gallons: t(f.gal) }); }
+function afGal(s) { const a = fuelVal(s.start), b = fuelVal(s.end); return !s.f.shop ? '' : a == null || b == null ? '' : b > a ? fuelNum(Math.round((b - a) * 10) / 10) + ' gallons' : 'The end has to be higher than the start'; }
+function afuelHtml(s) {
+  const box = (id, label) => `<label class="lb" for="${id}">${label}</label><input type="text" id="${id}" inputmode="${id === 'aftruck' ? 'text' : 'decimal'}" maxlength="14" autocomplete="off" value="${esc(s[AF_BOXES[id]])}">`;
+  return `<h3>Fix a fill-up</h3><div class="sub">${esc(s.crew)}, ${esc(dayLabel(s.f.day))}<br>${esc(fillText(s.f))}${s.f.note ? '<br>Note: ' + esc(s.f.note) : ''}</div>${box('aftruck', 'Truck #')}${box('afmiles', 'Miles')}
+    ${s.f.shop ? box('afstart', 'Meter before') + box('afend', 'Meter after') + `<div class="fugal" id="afgal">${esc(afGal(s))}</div>` : box('afgals', 'Gallons')}${admErr(s)}
+    <div class="actions"><button class="alt" data-a="aBack">Cancel</button><button data-a="aFuelSave"${s.busy ? ' disabled' : ''}>${s.busy ? 'Saving…' : 'Save'}</button></div>
+    <button class="link danger" data-a="aFuelOut"${s.busy ? ' disabled' : ''}>Take this fill-up out of the log</button><div class="hint">The old numbers are kept for Undo, and the fuel log works itself out again.</div>`;
+}
+
+/* Needs a look */
+let looksAsking = false;
+async function loadLooks(force) {
+  if (!S.meta.admin || S.blocked || looksAsking && !force || (!force && S.looks && Date.now() - S.looks.at < 6e5)) return;
+  const seq = S.looksSeq = (S.looksSeq || 0) + 1;
+  looksAsking = true; S.looksErr = '';
+  try {
+    const j = await api('admin', { do: 'looks' }, 60000);
+    if (seq !== S.looksSeq) return;
+    S.looks = { looks: j.looks || [], recent: j.recent || [], unread: j.unread || [], at: Date.now() };
+  } catch (e) { if (seq !== S.looksSeq) return; S.looksErr = navigator.onLine === false ? 'No signal - this list needs signal.' : 'Could not load the list (' + (e.message || e) + ').'; }
+  looksAsking = false;
+  renderMain();
+  if (S.sheet && S.sheet.type === 'looks') renderSheet();
+}
+const looksBtn = () => { const n = S.looks ? S.looks.looks.length : null; return `<button class="nearbyB${n ? ' fuelgo' : ''}" data-a="aLooks">👀 Needs a look${n == null ? '' : n ? ': ' + n : ' - nothing'}</button>`; };
+function looksHtml(s) {
+  const L = S.looks;
+  let h = '<div class="actions top"><button class="alt" data-a="aRefresh">↻ Refresh</button><button class="alt" data-a="cancel">Close</button></div><h3>👀 Needs a look</h3><div class="sub">All crews, the last 7 days. A line goes away when you fix it or tap It\'s fine.</div>' + admErr(s);
+  if (S.looksErr) h += `<div class="flag">${esc(S.looksErr)}</div>`;
+  if (!L) return h + (S.looksErr ? '' : '<div class="msg">Checking every crew…</div>');
+  if (L.unread.length) h += `<div class="flag">Could not read the calendar of ${esc(L.unread.join(', '))}, so some jobs may be missing here.</div>`;
+  if (!L.looks.length) h += '<div class="msg">Nothing needs a look.</div>';
+  let day = '';
+  L.looks.forEach((x, i) => {
+    if (x.day !== day) h += `<div class="gh">${esc(dayLabel(day = x.day))}${day === today() ? ' - Today' : ''}</div>`;
+    h += `<div class="nb look"><div class="nbtop"><span class="lkcrew">${esc(x.crew)}</span><span class="nbtitle">${esc(x.title)}</span></div>${x.says.map(t => `<div class="lksay">${esc(t)}</div>`).join('')}${x.fill ? `<div class="nbwhen">${esc(fillText(x.fill))}</div>` : x.close && x.close.result ? `<div class="nbwhen">${esc(closeLabel(x.close.result, x.close.kind))}</div>` : ''}
+      <div class="lkb">${x.fill ? `<button data-a="aLook" data-v="fuel:${i}">Fix</button>` : `<button data-a="aLook" data-v="time:${i}">Fix times</button><button data-a="aLook" data-v="close:${i}">${x.close ? 'Fix close-out' : 'Close it out'}</button>`}<button class="alt" data-a="aFine" data-v="${i}"${s.busy ? ' disabled' : ''}>It's fine</button></div></div>`;
+  });
+  if (L.recent.length) h += '<div class="gh">What you changed lately</div>' + L.recent.map(f => `<div class="furow"><span><b>${esc(f.crew)}</b>, ${esc(dayLabel(f.day))}, ${esc(f.title)}<br>${esc(f.text)}</span><button class="link" data-a="aUndo" data-v="${esc(f.id)}" data-day="${esc(f.day)}">Undo</button></div>`).join('');
+  return h;
+}
+function onAdmin(a, v, ev, el, s) {
+  if (!S.meta.admin) return;
+  switch (a) {
+    case 'aTime': if (ev) openAtime(admJob(ev)); return;
+    case 'aClear': s[v] = ''; s.sure = ''; return renderSheet();
+    case 'aTimeSave': {
+      if (s.in === s.j.tin && s.out === s.j.tout) { toast('Nothing was changed'); return; }
+      const odd = (s.out && oddTime({ tin: s.in, tout: s.out }, 'out', s.out, s.j.day)) || (s.in && oddTime({ tin: s.in, tout: s.out }, 'in', s.in, s.j.day)) || '';
+      if (odd && s.sure !== odd) { s.sure = odd; return renderSheet(); }
+      return adminSend(s, Object.assign(admBase(s.j), { do: 'time', in: s.in, out: s.out, wasIn: s.j.tin, wasOut: s.j.tout }), 'Times fixed');
+    }
+    case 'aCloseOpen': if (ev) openAclose(admJob(ev)); return;
+    case 'aCloseSave': return acloseSave(s);
+    case 'aReopen': return adminSend(s, Object.assign(admBase(s.adm), { do: 'close', was: s.adm.closeId, reopen: true }), 'Close-out taken off');
+    case 'aPhotos': if (ev) openAphotos(admJob(ev)); return;
+    case 'aPick': if (s.sel.has(v)) s.sel.delete(v); else s.sel.add(v); return renderSheet();
+    case 'aTo': s.to = v; return renderSheet();
+    case 'aWho': s.toWho = v; return aphotosJobs(s);
+    case 'aPhotosSave': return aphotosSave(s);
+    case 'aFuel': { const f = ((S.data || {}).fills || [])[Number(v)]; if (f) openAfuel(f, crewLabel()); return; }
+    case 'aFuelSave': return adminSend(s, { do: 'fuel', day: s.f.day, key: s.f.key, was: s.f.sig, truck: s.truck, miles: s.miles, start: s.start, end: s.end, gallons: s.gallons }, 'Fill-up fixed');
+    case 'aFuelOut':
+      if (el.dataset.sure !== '1') { el.dataset.sure = '1'; el.textContent = 'Tap again to take it out'; return; }
+      return adminSend(s, { do: 'fuel', day: s.f.day, key: s.f.key, was: s.f.sig, remove: true }, 'Taken out');
+    case 'aLooks': openSheet({ type: 'looks' }); return loadLooks(!S.looks || Date.now() - S.looks.at > 60000);
+    case 'aRefresh': S.looks = null; loadLooks(true); return renderSheet();
+    case 'aLook': {
+      const [k, i] = v.split(':'), x = S.looks && S.looks.looks[Number(i)];
+      if (!x) return;
+      s.err = '';
+      if (k === 'fuel') return openAfuel(x.fill, x.crew, s);
+      return k === 'time' ? openAtime(x, s) : openAclose(x, s);
+    }
+    case 'aFine': {
+      const x = S.looks && S.looks.looks[Number(v)];
+      if (x) return adminSend(s, Object.assign(admBase(x), { do: 'fine', key: x.key, text: x.says.join('; ') }), 'Marked fine').then(ok => { if (ok && S.looks) { S.looks.looks = S.looks.looks.filter(y => y.key !== x.key); render(); if (S.sheet === s) renderSheet(); } });
+      return;
+    }
+    case 'aUndo':
+      if (el.dataset.sure !== '1') { el.dataset.sure = '1'; el.textContent = 'Tap again to undo'; return; }
+      return adminSend(s && s.type === 'looks' ? s : {}, { do: 'undo', fix: v, day: el.dataset.day }, 'Undone');
+    case 'aBack': if (s && s.back) { S.sheet = s.back; return renderSheet(); } return closeSheet();
+  }
+}
+
 function openSheet(s) { S.sheet = s; renderSheet(); }
 /** v2.4.1 (Colby 12/16): while a sheet is open the page behind it is locked, so a swipe always moves the sheet. */
 function sheetLock(on) { document.documentElement.classList.toggle('sheeton', !!on); }
@@ -2275,16 +2497,18 @@ function pickOf(c, measure) {
 function closeHtml(s) {
   const picks = s.measure ? ['Measure complete', 'Install complete', 'Partly', 'Not done', 'Customer canceled / rescheduled'] : ['Job complete', 'Partly', 'Not done', 'Customer canceled / rescheduled'];
   const P0 = PICKS[s.pick] || {};
-  let h = `<h3>Close-out</h3><div class="sub">${esc(s.title)}</div>
+  const adm = s.adm;   // Colby fixing it: no emails go out, and nothing else is sent with it
+  let h = `<h3>${adm ? 'Fix the close-out' : 'Close-out'}</h3><div class="sub">${esc(s.title)}${adm ? '<br>' + esc(adm.crew) + ', ' + esc(dayLabel(s.day)) : ''}</div>
     <div class="pick big">${picks.map(r => `<button data-a="result" data-v="${esc(r)}" data-r="${esc((PICKS[r] || {}).result || '')}" aria-pressed="${s.pick === r}">${r === 'Not done' ? 'Not done<br><small>our side</small>' : esc(r)}</button>`).join('')}</div>`;
-  if (!s.pick) return h + `<div class="actions"><button class="alt" data-a="cancel">Cancel</button><button data-a="sendclose" disabled>Send</button></div>`;
+  if (!s.pick) return h + (adm ? admFoot(s, 'aclose', true) : `<div class="actions"><button class="alt" data-a="cancel">Cancel</button><button data-a="sendclose" disabled>Send</button></div>`);
   if (P0.result === 'Canceled') {
     h += `<label class="lb">Why? (no work done)</label><div class="pick">${pickBtns(S.meta.cancelReasons && S.meta.cancelReasons.length ? S.meta.cancelReasons : ["Couldn't reach customer", 'Customer canceled', 'Customer asked to reschedule', 'Other'], [s.reason], 'creason')}</div>
       <input type="text" id="cdetail" placeholder="What happened? e.g. knocked and called twice, no answer" maxlength="300" value="${esc(s.detail)}" autocomplete="off">
       <label class="lb">What's next?</label><div class="pick">${pickBtns(S.meta.nextSteps && S.meta.nextSteps.length ? S.meta.nextSteps : ['Customer gave a new date', 'Customer will call the office', 'Customer canceled the job', "Don't know"], [s.next], 'cnext')}</div>
       ${s.next === 'Customer gave a new date' ? `<input type="text" id="casked" placeholder="The day / time they asked for" maxlength="120" value="${esc(s.asked)}" autocomplete="off">` : ''}
-      <div class="meta">Colby gets an email right away. ${s.next === 'Customer gave a new date' ? 'The schedule books the day they asked for if it fits, or Colby picks one.' : s.next === 'Customer will call the office' ? 'It goes on hold until the customer calls.' : s.next === 'Customer canceled the job' ? 'The job comes off the schedule (void).' : 'The schedule rebooks it at the next opening.'}</div>
-      <label class="lb" for="txt">Notes (optional)</label><textarea id="txt" placeholder="Anything about rescheduling">${esc(s.note)}</textarea>${TALK}`;
+      <div class="meta">${adm ? '' : 'Colby gets an email right away. '}${s.next === 'Customer gave a new date' ? 'The schedule books the day they asked for if it fits, or Colby picks one.' : s.next === 'Customer will call the office' ? 'It goes on hold until the customer calls.' : s.next === 'Customer canceled the job' ? 'The job comes off the schedule (void).' : 'The schedule rebooks it at the next opening.'}</div>
+      <label class="lb" for="txt">Notes (optional)</label><textarea id="txt" placeholder="Anything about rescheduling">${esc(s.note)}</textarea>${adm ? '' : TALK}`;
+    if (adm) return h + admFoot(s, 'aclose', !s.reason);
     if (s.had) h += `<button class="link danger" data-a="closeremove">Remove this close-out (sent on the wrong job)</button>`;
     return h + `<div class="actions"><button class="alt" data-a="cancel">Cancel</button><button data-a="sendclose"${s.reason ? '' : ' disabled'}>Send</button></div>`;
   }
@@ -2294,10 +2518,11 @@ function closeHtml(s) {
       <label class="lb">About how long</label><div class="step"><button class="alt" data-a="hrs" data-v="-1">−</button><span class="v">${esc(hrsLabel(s.hours))}</span><button class="alt" data-a="hrs" data-v="1">+</button></div>
       <label class="lb">How many men</label><div class="step"><button class="alt" data-a="men" data-v="-1">−</button><span class="v">${s.men}</span><button class="alt" data-a="men" data-v="1">+</button></div>`;
   }
-  if (P0.result === 'Done' && P0.kind !== 'Measure' && !s.photos) {   // a nudge, never forced (Colby 12/7)
+  if (P0.result === 'Done' && P0.kind !== 'Measure' && !s.photos && !adm) {   // a nudge, never forced (Colby 12/7)
     h += `<div class="nudge">No photos yet - take finished photos? <label class="btn alt cam">📷 Take photo<input type="file" accept="image/*" capture="environment" data-ev="${esc(s.evId)}"></label></div>`;
   }
   h += `<label class="lb" for="txt">Close-out notes</label><textarea id="txt" placeholder="What was done, what is left">${esc(s.note)}</textarea>`;
+  if (adm) return h + (P0.kind === 'Install on measure' ? '<div class="meta">The photos of that visit move to Completed. The office does not get the "installed on the measure" email, so tell them.</div>' : '') + admFoot(s, 'aclose');
   if (P0.result === 'Partly' || (P0.result === 'Done' && P0.kind !== 'Measure')) {
     h += `<label class="lb" for="inv">For the invoice <span class="pl">(emailed to the office)</span></label><textarea id="inv" class="short" placeholder="Parts used, sizes, extra work - no prices">${esc(s.invoice)}</textarea>`;
   }
@@ -2375,6 +2600,10 @@ function renderSheet() {
   else if (s.type === 'scan') h = scanHtml(s);
   else if (s.type === 'nq') h = nqHtml(s);
   else if (s.type === 'fix') h = fixHtml(s);
+  else if (s.type === 'looks') h = looksHtml(s);
+  else if (s.type === 'atime') h = atimeHtml(s);
+  else if (s.type === 'aphotos') h = aphotosHtml(s);
+  else if (s.type === 'afuel') h = afuelHtml(s);
   else if (s.type === 'room') {   // a room for photos already sent with no room
     const rooms = S.meta.rooms.concat((S.myRooms || []).filter(r => !S.meta.rooms.includes(r)));
     h = `<h3>Which room?</h3><div class="sub">${esc(s.title)}<br>For the photos that have no room.</div>
@@ -2384,7 +2613,7 @@ function renderSheet() {
   }
   /* v2.4.1 (Colby 12/16): the scrolling box itself is kept and only its inside is re-drawn. Swapping the whole box
      on a tap sometimes left the iPhone unable to scroll it, so a swipe moved the page behind instead. */
-  const full = s.type === 'gallery' || s.type === 'nearby' || s.type === 'find' || s.type === 'adds', same = el.dataset.t === s.type && !el.hidden;
+  const full = s.type === 'gallery' || s.type === 'nearby' || s.type === 'find' || s.type === 'adds' || s.type === 'looks', same = el.dataset.t === s.type && !el.hidden;
   let pane = el.querySelector('.pane');
   if (!pane || el.children.length !== 1) { el.innerHTML = '<div class="pane" role="dialog"></div>'; pane = el.firstChild; }
   const top = pane.scrollTop;
@@ -2412,6 +2641,9 @@ async function onTap(a, v, evId, el) {
   const ev = evId ? evById(evId) : null;
   const s = S.sheet;
   if (S.as && /^(tin|tout|tedit|close|note|jnote|tfix|roomlater|scan|tray|newq|fix)$/.test(a)) { toast('Crew tabs are read only'); return; }
+  const fx0 = !S.as && ev && !S.meta.owner && (a === 'tedit' ? heldFix(ev, v === 'out' ? 'Time out' : 'Time in') : a === 'close' ? heldFix(ev, 'Close-out') : null);
+  if (fx0) { toast(fx0.by + ' set this. If it is wrong, tell ' + fx0.by); return; }
+  if (/^a[A-Z]/.test(a)) return onAdmin(a, v, ev, el, s);
   switch (a) {
     case 'prev': S.open = null; return goDay(shiftDay(S.day, -1));
     case 'next': S.open = null; return goDay(shiftDay(S.day, 1));
@@ -2665,6 +2897,8 @@ document.addEventListener('input', e => {
   if (id === 'fwq') { s.q = val; s.show = FIND_FIRST; $('#fwbody').innerHTML = findBody(s); return; }
   if (id === 'adq') { s.q = val; $('#adbody').innerHTML = addsBody(s); return; }
   if (s.type === 'fuel' && FUEL_BOXES[id]) { s[FUEL_BOXES[id]] = val; return fuelChanged(s, false); }
+  if (s.type === 'atime' && (id === 'atin' || id === 'atout')) { s[id === 'atin' ? 'in' : 'out'] = val.slice(0, 5); s.sure = ''; const w = $('#sheet .nudge'), b = $('#sheet [data-a=aTimeSave]'); if (w) w.remove(); if (b) b.textContent = 'Save'; return; }
+  if (s.type === 'afuel' && AF_BOXES[id]) { s[AF_BOXES[id]] = val; const g = $('#afgal'); if (g) g.textContent = afGal(s); return; }
   if (id === 'ftime') { s.time = val.slice(0, 5); const o = $('#foverlap'); if (o) o.innerHTML = overlapHtml(s); return; }
   if (id === 'txt') { s.note = val; if (s.type === 'report') S.reportDraft = val; }   // a report closed by accident keeps its words
   else if (id === 'inv') s.invoice = val; else if (id === 'cnote') s.crewNote = val;
@@ -2682,6 +2916,7 @@ document.addEventListener('toggle', e => {
 }, true);
 document.addEventListener('change', e => {
   if (e.target.id === 'dayIn') { S.open = null; goDay(e.target.value); return; }
+  if (e.target.id === 'apday' && S.sheet && S.sheet.type === 'aphotos' && e.target.value) { S.sheet.toDay = e.target.value; aphotosJobs(S.sheet); return; }
   // photo, camera and scan buttons hand over their files themselves (bindFiles - v2.1)
 });
 // v2.1: a tap on a camera / photo button holds every redraw until the photos are in; any other tap ends the hold.
