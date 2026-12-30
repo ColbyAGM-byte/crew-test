@@ -287,6 +287,11 @@
   .adimp { display:inline-block; font-size:13px; font-weight:700; border-radius:8px; padding:2px 8px; margin:4px 0 2px; background:#e8edf4; color:#33445a; } .adimp.yes { background:var(--blue); color:#fff; } .adimp.unk { background:var(--warnbg); color:#5c3d00; }
   .adul { margin:6px 0 0; padding-left:20px; } .adul li { margin:5px 0; }
   html.big .adimp, html.big .adnote, html.big .adwarn, html.big .adrow small { font-size:16px; } html.big .adnum { font-size:28px; } html.big .adnum.ask { font-size:16px; } html.big .adf button { font-size:16px; padding:10px 12px; }
+  /* v2.14: fuel */
+  .fuelgo { background:var(--warnbg); color:#633806; border-color:#e2b866; } .fugal { margin-top:12px; font-size:26px; font-weight:800; color:var(--ok); }
+  button.fusame { display:block; width:100%; } .fuwhen { display:flex; gap:8px; } .fuwhen input { flex:1; min-width:0; width:auto; font:inherit; font-size:16px; border:1px solid var(--line); border-radius:10px; padding:10px; }
+  .furow { display:flex; align-items:center; justify-content:space-between; gap:10px; font-size:14px; padding:4px 0; border-top:1px solid var(--line); } .furow button { flex:0 0 auto; }
+  #sheet .fwwarn { font-size:15px; } html.big .furow, html.big #sheet .fwwarn { font-size:17px; }
   html.big body { font-size:19px; }
   html.big button, html.big label.btn, html.big a.btn { font-size:18px; padding:16px 12px; }
   html.big .jrn, html.big .scope, html.big .cname { font-size:20px; } html.big .jrt, html.big .detail, html.big .lines, html.big .mk, html.big .chip { font-size:16px; }
@@ -311,7 +316,7 @@
 <div id="help"><button data-a="report">⚠ Report an app problem</button></div>
 <div id="sheet" hidden></div>
 <div id="toast" hidden></div>
-<script src="job.js?v=2.13"></script>
-<script src="app.js?v=2.13"></script>
+<script src="job.js?v=2.14"></script>
+<script src="app.js?v=2.14"></script>
 </body>
 </html>
