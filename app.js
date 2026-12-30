@@ -1,9 +1,9 @@
-// AGM Crew App v2.13 (12/29/2026) - the phone page. v2.12 12/28/2026, v2.11 12/27/2026, v2.10 12/26/2026, v2.9 12/24/2026, v2.8 12/23/2026, v2.7 12/23/2026, v2.6 12/22/2026, v2.5 12/21/2026, v2.4.1 12/16/2026, v2.4 12/15/2026, v2.3.1 12/15/2026, v2.3 12/14/2026, v2.2 12/12/2026, v2.1 12/9/2026, v2.0 12/7/2026, v1.0 12/5/2026.
+// AGM Crew App v2.14 (12/30/2026) - the phone page. v2.13 12/29/2026, v2.12 12/28/2026, v2.11 12/27/2026, v2.10 12/26/2026, v2.9 12/24/2026, v2.8 12/23/2026, v2.7 12/23/2026, v2.6 12/22/2026, v2.5 12/21/2026, v2.4.1 12/16/2026, v2.4 12/15/2026, v2.3.1 12/15/2026, v2.3 12/14/2026, v2.2 12/12/2026, v2.1 12/9/2026, v2.0 12/7/2026, v1.0 12/5/2026.
 // Every tap is saved on the phone first and sent in the background. Anything not sent yet is
 // finished the next time the app is opened. An item leaves the phone only after Google confirms it.
 'use strict';
 
-const VERSION = '2.13';
+const VERSION = '2.14';
 const DOCS = ['Measure sheet', 'Road copy', 'Other'];   // what a scan is (v2.0 - replaces the paperwork photo buttons)
 const UNDO_MS = window.__agmUndo || 5000;   // Undo window: a tap waits this long on the phone before it is sent (Colby 12/7)
 const P = new URLSearchParams(location.search);
@@ -162,7 +162,7 @@ async function loadDay(day, prefetch) {
       const e = new Error('Google sent an incomplete answer'); e.odd = true; throw e;
     }
     S.oddTries = 0;
-    S.meta ={ user: j.user, owner: j.owner, minDay: j.minDay, maxDay: j.maxDay, rooms: j.rooms || [], reasons: j.reasons || [], needs: j.needs || [], crews: j.crews || [], find: !!j.find, newq: !!j.newq, fix: !!j.fix, meas: !!j.meas };
+    S.meta ={ user: j.user, owner: j.owner, minDay: j.minDay, maxDay: j.maxDay, rooms: j.rooms || [], reasons: j.reasons || [], needs: j.needs || [], crews: j.crews || [], find: !!j.find, newq: !!j.newq, fix: !!j.fix, meas: !!j.meas, fuel: !!j.fuel };
     await kvSet('meta', S.meta);
     await kvSet(dk(j.day, as), { data: j, at: Date.now() });
     if (S.as === as) {
@@ -171,7 +171,7 @@ async function loadDay(day, prefetch) {
       if (j.day === S.day) { S.data = j; S.at = Date.now(); S.err = ''; }
       refreshCounts(j, as);
       if (!as && !prefetch) setTimeout(() => checkHere(), 500);
-      if (!prefetch) setTimeout(() => loadAdds(), 1500);   // the measuring list, ready before he loses signal
+      if (!prefetch) setTimeout(() => { loadAdds(); loadFuel(); }, 1500);   // the measuring list, ready before he loses signal
     }
     if (asked < S.lastConfirm && !prefetch && !as) setTimeout(() => loadDay(S.day, true).then(() => showCached()), 300);
   } catch (e) {
@@ -295,6 +295,7 @@ async function undo(id) {
   S.undos = (S.undos || []).filter(x => x.id !== id);
   if (!it || it.left || flying.has(id)) { toast('Already sent - use Change to fix it'); render(); return; }   // v2.2: sent when he left the app
   await qDel(id);
+  if (it.kind === 'fuel') { S.fuelDraft = { at: Date.now(), truck: it.truck, other: !fuelTruck(it.truck), where: it.where, wherePicked: true, miles: String(it.miles), start: String(it.start), end: String(it.end), gallons: it.where === 'shop' ? '' : String(it.gallons), note: it.note, late: it.day + it.time < today() + '00:00', day: it.day, time: it.time }; kvSet('fuelDraft', S.fuelDraft).catch(() => {}); await receiptBack(id); }   // back on the form, to fix a number
   // a Time out or close-out taken back: the "Close out now?" / "Next stop" screen that followed it goes too
   if (S.sheet && u && S.sheet.evId === u.evId && /^(askclose|next)$/.test(S.sheet.type)) closeSheet();
   await refreshQ(); render(); if (S.sheet) renderSheet();
@@ -845,6 +846,7 @@ async function pump() {
       await getLinks();
       await sendPhotos();
       await reportPhotos();
+      await sendReceipts();
     } while (again);
   } catch (e) {
     S.lastErr = String(e.message || e);
@@ -871,6 +873,7 @@ function backoff(it, err, step) {
 /** What a saved item is, in words (the Sent today list and the problem report). */
 function itemName(it) {
   if (it.type === 'report') return 'App problem report to Colby';
+  if (it.type === 'receipt') return 'Fuel receipt photo: truck ' + it.truck;
   if (it.type === 'photo') return ((it.pdf ? 'Scan ' : 'Photo ') + (it.name || '')).trim();
   if (it.kind === 'time') return 'Time ' + it.which + ' ' + (it.clear ? 'cleared' : t12(it.time));
   if (it.kind === 'closeout') return 'Close-out: ' + closeLabel(it.result, it.closeKind);
@@ -879,6 +882,8 @@ function itemName(it) {
   if (it.kind === 'moveback') return 'Undo the move to today';
   if (it.kind === 'newquote') return 'New quote: ' + it.what;
   if (it.kind === 'fix') return fixLabel(it);
+  if (it.kind === 'fuel') return 'Fuel: truck ' + it.truck + ', ' + fuelNum(it.gallons) + ' gal';
+  if (it.kind === 'fuelremove') return 'Fuel fill-up taken back';
   return 'Room ' + it.room + ' on photos';
 }
 async function logSent(it) {
@@ -1410,6 +1415,7 @@ function onFiles(inp) {
   try { inp.value = ''; } catch (e) { /* fine */ }
   snapX();
   if (!files.length) return;
+  if (inp.dataset.fuel) { fuelPhoto(files[0]).catch(err => toast('Problem with the photo: ' + (err.message || err))); return; }
   if (inp.dataset.scan) {
     if (S.sheet && S.sheet.type === 'scan') scanShot(S.sheet, files[0]).catch(err => toast('Problem with the scan: ' + (err.message || err)));
     return;
@@ -1438,6 +1444,7 @@ function renderMain() {
     return;
   }
   h = `<div class="dayname">${esc(dayLabel(S.day))}${isToday ? ' - Today' : ''}</div>` + undoLine();
+  if (S.meta.fuel && !S.as) h += fuelBtn();
   if (S.meta.owner && !S.as) h += '<button class="nearbyB" data-a="nearby">📍 Nearby measures</button>';
   if (!v) {
     h += `<div class="msg">${S.err ? 'No signal - this day has not been loaded on this phone yet.<br><small>' + esc(S.err) + '</small>' : 'Loading the calendar…'}</div>`;
@@ -1943,6 +1950,7 @@ function backHtml(s) {
 /** Google's answer to a call result or an Undo. A job that could not be moved stays on the list until he taps OK. */
 async function findAnswer(it, res) {
   if (it.kind === 'fix') return fixAnswer(it, res);
+  if (/^fuel/.test(it.kind)) return loadFuel(true);
   if (it.kind !== 'call' && it.kind !== 'moveback') return;
   const ok = res && (it.kind === 'moveback' ? res.undone : it.result !== 'confirmed' ? !res.msg : res.moved);
   if (!ok) {
@@ -2059,6 +2067,179 @@ function addCard(x, withTab) {
 }
 
 /* ---------- the pop-up sheets ---------- */
+/* ---------- Fuel (v2.14, Colby 12/30): replaces the paper form at the shop tank ----------
+   The meter on the tank only goes up, so a fill-up starts where the last one ended. The man reads the start himself (one tap when
+   it matches), because a difference is how a fill-up nobody logged is found. What he has typed is kept on the phone: he puts in the
+   start, pumps, and the phone may have gone to sleep before he gets to the end. S.fuel = { trucks, last, mine, far, at }. */
+const FUEL_FRESH = 6e5, FUEL_DRAFT_MS = 12 * 36e5;
+const FUEL_BOXES = { futruck: 'truck', fumiles: 'miles', fustart: 'start', fuend: 'end', fugal: 'gallons', funote: 'note', fuday: 'day', futime: 'time' };
+const fuelNum = x => Number(x).toLocaleString('en-US', { maximumFractionDigits: 1 });
+const fuelVal = t => { const x = String(t || '').replace(/[,\s]/g, ''); return /^\d+(\.\d*)?$|^\.\d+$/.test(x) ? Math.round(Number(x) * 10) / 10 : null; };
+const fuelTruckNo = t => String(t || '').trim().toUpperCase().replace(/^(TRUCK\b)?[\s#]*/, '').slice(0, 14);
+let fuelAsking = false;
+async function loadFuel(force) {
+  if (!S.meta.fuel || fuelAsking || S.blocked || (!force && S.fuel && Date.now() - S.fuel.at < FUEL_FRESH)) return;
+  fuelAsking = true;
+  try {
+    const j = await api('fuel', {}, 20000);
+    if (!Array.isArray(j.trucks) || !j.trucks.length) throw new Error('Google sent an incomplete answer');
+    S.fuel = { trucks: j.trucks, last: j.last || null, mine: j.mine || [], far: j.far || 3000, url: j.url || '', at: Date.now() };
+    await kvSet('fuel', S.fuel);
+  } catch (e) { /* the numbers it had stay */ }
+  fuelAsking = false;
+  const s = S.sheet;
+  if (s && s.type === 'fuel') { const a = document.activeElement; if (a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && a.closest('#sheet')) fuelChanged(s, false); else renderSheet(); }
+}
+/** The latest numbers, with this phone's own fill-ups that are still waiting to send. */
+function fuelNow() {
+  const f = S.fuel || { trucks: [], last: null, mine: [], far: 3000 }, gone = S.q.filter(i => i.kind === 'fuelremove').map(i => i.of);
+  const wait = S.q.filter(i => i.kind === 'fuel' && !gone.includes(i.id) && !f.mine.some(m => m.id === i.id)).sort((a, b) => (a.day + a.time < b.day + b.time ? -1 : 1));
+  const miles = {};
+  let last = f.last;
+  f.trucks.forEach(t => { miles[t.n] = t.miles; });
+  wait.forEach(i => {
+    if (i.where === 'shop' && (!last || last.day + last.time <= i.day + i.time)) last = { end: i.end, truck: i.truck, by: 'you', day: i.day, time: i.time };
+    miles[i.truck] = i.miles;
+  });
+  return { trucks: f.trucks, last, miles, far: f.far, url: f.url, mine: f.mine.filter(m => !gone.includes(m.id)).concat(wait.map(i => ({ id: i.id, truck: i.truck, gal: i.gallons, day: i.day, time: i.time, wait: true }))) };
+}
+const fuelTruck = n => ((S.fuel || {}).trucks || []).find(t => t.n === fuelTruckNo(n));
+const fuelDraft = () => { const d = S.fuelDraft; return d && Date.now() - d.at < FUEL_DRAFT_MS && (d.truck || d.miles || d.start || d.end || d.gallons || d.pic) ? d : null; };
+const fuelBtn = () => { const d = fuelDraft(); return `<button class="nearbyB findB${d ? ' fuelgo' : ''}" data-a="fuel">⛽ ${d ? 'Finish your fill-up' + (d.truck ? ' - truck ' + esc(fuelTruckNo(d.truck)) : '') : 'Fuel'}</button>`; };
+async function openFuel() {
+  if (S.as) { toast('Crew tabs are read only'); return; }
+  if (!fuelDraft()) dropReceipt(); else if (!S.fuelPic) S.fuelPic = (await kvGet('fuelPic').catch(() => null)) || null;
+  openSheet(Object.assign({ truck: '', other: false, where: 'shop', wherePicked: false, miles: '', start: '', end: '', gallons: '', note: '', late: false, day: '', time: '', pic: false }, fuelDraft() || {}, { type: 'fuel', sure: '', sent: false }));
+  loadFuel(true);
+}
+/** Keeps what he has typed. all: draw the form again (a button); else only the lines that depend on what he typed, so the keyboard stays up. */
+function fuelChanged(s, all) {
+  const d = Object.assign({}, s, { at: Date.now() }); delete d.type; delete d.sure; delete d.sent;
+  S.fuelDraft = d; kvSet('fuelDraft', d).catch(() => {});
+  s.sure = '';
+  renderMain();
+  if (all) return renderSheet();
+  const i = $('#fuinfo'), b = $('#fusend'), l = $('#fulast'), m = $('#fumlast');
+  if (i) i.innerHTML = fuelInfo(s); if (b) b.textContent = 'Send'; if (l) l.innerHTML = fuelLast(s); if (m) m.innerHTML = fuelMilesLast(s);
+}
+const fuelGal = s => { if (s.where !== 'shop') return fuelVal(s.gallons); const a = fuelVal(s.start), b = fuelVal(s.end); return a == null || b == null ? null : Math.round((b - a) * 10) / 10; };
+const NO_RECEIPT = 'No photo of the receipt yet. Take one, or send without it.';
+/** What looks wrong. It never stops him: he can send it anyway, and the sheet marks it for Colby. */
+function fuelOdd(s) {
+  const f = fuelNow(), t = fuelTruck(s.truck), out = s.sure && s.where !== 'shop' && !S.fuelPic ? [NO_RECEIPT] : [], gal = fuelGal(s), start = fuelVal(s.start), miles = fuelVal(s.miles), was = f.miles[fuelTruckNo(s.truck)];
+  if (s.late) return out.concat(gal > ((t && t.max) || 45) ? [`${fuelNum(gal)} gallons is more than this truck should hold.`] : []);   // an older fill-up is not next in line
+  if (s.where === 'shop' && start != null && f.last && start < f.last.end) out.push(`The meter only goes up. The last fill-up ended at ${fuelNum(f.last.end)}, so the start should not be lower.`);
+  if (s.where === 'shop' && start != null && f.last && start > f.last.end + 300) out.push(`The start is a long way past the last number (${fuelNum(f.last.end)}). Check the decimal point.`);
+  if (gal > ((t && t.max) || 45)) out.push(`${fuelNum(gal)} gallons is more than this truck should hold.`);
+  if (miles != null && was != null && miles < was) out.push(`Truck ${fuelTruckNo(s.truck)} had ${fuelNum(was)} miles last time, so ${fuelNum(miles)} is too low. Right truck?`);
+  if (miles != null && was != null && miles > was + f.far) out.push(`Truck ${fuelTruckNo(s.truck)} had ${fuelNum(was)} miles last time. ${fuelNum(miles)} is a big jump.`);
+  return out;
+}
+function fuelInfo(s) {
+  const f = fuelNow(), gal = fuelGal(s), start = fuelVal(s.start), odd = fuelOdd(s);
+  let h = '';
+  if (gal != null && gal > 0) h += s.where === 'shop' ? `<div class="fugal">${fuelNum(gal)} gallons</div>` : '';
+  else if (gal != null && s.where === 'shop' && String(s.end).length >= String(s.start).length) h += '<div class="flag">The end number has to be higher than the start.</div>';
+  const gap = s.where === 'shop' && !s.late && start != null && f.last ? Math.round((start - f.last.end) * 10) / 10 : 0;
+  if (gap >= 1 && gap <= 300) h += `<div class="fwwarn">${fuelNum(gap)} gallons went out since the last fill-up that was logged. Start with what the meter shows. If you know who filled up, put it in the note.</div>`;
+  return h + odd.map(x => `<div class="fwwarn">${esc(x)}</div>`).join('');
+}
+function fuelLast(s) {
+  const l = fuelNow().last;
+  if (!l || s.late) return '';
+  const same = fuelVal(s.start) === l.end;
+  return `<button class="${same ? 'set' : 'alt'} fusame" data-a="fusame" data-v="${esc(l.end)}">${same ? '✓ ' : ''}Meter shows ${esc(fuelNum(l.end))}</button>
+    <div class="hint">That is where the last fill-up ended (${l.by === 'you' ? 'you' : esc(String(l.by).split(/\s+/)[0])}, truck ${esc(l.truck)}, ${esc(dayLabel(l.day))} ${esc(t12(l.time))}). If the meter shows something else, type what it shows.</div>`;
+}
+function fuelMilesLast(s) { const was = fuelNow().miles[fuelTruckNo(s.truck)]; return s.truck && was != null ? 'Last time: ' + fuelNum(was) : ''; }
+function fuelHtml(s) {
+  const f = fuelNow(), box = (id, v, ph, mode) => `<input type="text" inputmode="${mode || 'decimal'}" id="${id}" value="${esc(v)}" placeholder="${ph}" maxlength="${id === 'futruck' ? 14 : 12}" autocomplete="off">`;
+  const n = fuelTruckNo(s.truck);
+  let h = `<h3>⛽ Fuel</h3><div class="sub">Your name, the date and the time are filled in for you.</div>
+    <label class="lb">Truck #</label><div class="pick">${f.trucks.map(t => `<button data-a="futruck" data-v="${esc(t.n)}" aria-pressed="${!s.other && n === t.n}">${esc(t.n)}</button>`).join('')}<button data-a="fuother" aria-pressed="${s.other}">Other</button></div>
+    ${s.other ? box('futruck', s.truck, 'Truck number or name', 'text') : ''}
+    <label class="lb">Where</label><div class="pick two"><button data-a="fuwhere" data-v="shop" aria-pressed="${s.where === 'shop'}">Shop tank</button><button data-a="fuwhere" data-v="station" aria-pressed="${s.where !== 'shop'}">Gas station</button></div>
+    <label class="lb" for="fumiles">Miles on the truck <span class="pl" id="fumlast">${fuelMilesLast(s)}</span></label>${box('fumiles', s.miles, 'From the dash', 'numeric')}`;
+  if (s.where === 'shop') h += `<label class="lb" for="fustart">Meter number before you start</label><div id="fulast">${fuelLast(s)}</div>${box('fustart', s.start, 'Total gallons, before')}
+    <label class="lb" for="fuend">Meter number when you are done</label>${box('fuend', s.end, 'Total gallons, after')}`;
+  else {
+    h += `<label class="lb" for="fugal">Gallons</label>${box('fugal', s.gallons, 'From the pump or the receipt')}<label class="lb">Receipt</label>`;
+    const file = (words, cam) => `<label class="btn alt">${words}<input type="file" accept="image/*"${cam ? ' capture="environment"' : ''} data-fuel="1"></label>`;
+    h += S.fuelPic ? `<img class="fupic" alt="Your receipt photo" src="${receiptUrl()}"><div class="btns two">${file('📷 Take it again', true)}<button class="alt" data-a="funopic">Remove</button></div>`
+      : `<div class="btns two nqb">${file('📷 Photo of the receipt', true)}${file('🖼️ From my photos')}</div>`;
+  }
+  h += `<div id="fuinfo">${fuelInfo(s)}</div>
+    <label class="lb" for="funote">Note <span class="pl">(optional)</span></label><input type="text" id="funote" maxlength="300" value="${esc(s.note)}" autocomplete="off">`;
+  h += s.late ? `<label class="lb">When you filled up</label><div class="fuwhen"><input type="date" id="fuday" max="${today()}" value="${esc(s.day)}"><input type="time" id="futime" value="${esc(s.time)}"></div>`
+    : '<button class="link" data-a="fuwhen">Filled up earlier? Change the day or time</button>';
+  h += `<div class="actions"><button class="alt" data-a="cancel">Close</button><button id="fusend" data-a="fusend">${s.sure ? 'Send anyway' : 'Send'}</button></div>`;
+  if (fuelDraft()) h += '<div class="hint">What you typed stays here if you close this or the phone goes to sleep.</div><button class="link danger" data-a="fuclear">Clear this and start over</button>';
+  if (f.mine.length) h += `<label class="lb">Your fill-ups sent today</label>${f.mine.map(m => `<div class="furow"><span>Truck ${esc(m.truck)}, ${esc(fuelNum(m.gal))} gal, ${m.day === today() ? '' : esc(dayLabel(m.day)) + ' '}${esc(t12(m.time))}${m.wait ? ' (sending)' : ''}</span><button class="link" data-a="furemove" data-v="${esc(m.id)}">Take back</button></div>`).join('')}`;
+  if (f.url) h += `<p class="ver"><a href="${esc(f.url)}" target="_blank" rel="noopener">Open the fuel log</a> (only you see this)</p>`;
+  return h;
+}
+async function fuelSend(s) {
+  if (s.sent) return;
+  const truck = fuelTruckNo(s.truck), miles = fuelVal(s.miles), gal = fuelGal(s), shop = s.where === 'shop', start = fuelVal(s.start), end = fuelVal(s.end);
+  const miss = !truck ? 'Pick the truck first' : miles == null ? 'Put in the miles' : shop && start == null ? 'Put in the meter number before you start' : shop && end == null ? 'Put in the meter number when you are done'
+    : gal == null ? 'Put in the gallons' : gal <= 0 ? (shop ? 'The end number has to be higher than the start' : 'Put in the gallons') : '';
+  if (miss) { toast(miss); return; }
+  const day = s.late ? s.day : today(), time = s.late ? String(s.time).slice(0, 5) : hhmmNow();
+  if (!/^\d{4}-\d\d-\d\d$/.test(day) || !/^\d\d:\d\d$/.test(time)) { toast('Pick the day and time'); return; }
+  if (day + time > today() + hhmmNow()) { toast('That time has not come yet'); return; }
+  if (!shop && !S.fuelPic && !s.sure) s.sure = 'x';   // no receipt photo: asked once, when he taps Send
+  const odd = fuelOdd(s).join('|');
+  if (odd && s.sure !== odd) { s.sure = odd; renderSheet(); toast('Check the yellow box, then tap Send anyway'); const w = $('#fuinfo'); if (w && w.scrollIntoView) w.scrollIntoView({ block: 'center' }); return; }
+  s.sent = true;
+  const pic = !shop && S.fuelPic;
+  const it = await addItem({ id: '', title: '' }, { kind: 'fuel', day, time, truck, where: shop ? 'shop' : 'station', miles: Math.round(miles), start: shop ? start : '', end: shop ? end : '', gallons: gal, note: s.note.trim() }, 'Fuel: truck ' + truck + ', ' + fuelNum(gal) + ' gal');
+  if (pic) await photoPut({ id: uid(), type: 'receipt', of: it.id, truck, day, eventId: '', job: '', tapped: new Date().toISOString(), tries: 0, next: 0 }, pic);
+  S.fuelDraft = null; await kvSet('fuelDraft', null).catch(() => {}); dropReceipt();
+  await refreshQ(); closeSheet(); render();
+}
+/* The receipt photo: with the form until Send, then its own item, sent once Google has the fill-up it belongs to. */
+let fuPicUrl = '';
+function receiptUrl() { if (!fuPicUrl && S.fuelPic) fuPicUrl = URL.createObjectURL(new Blob([S.fuelPic], { type: 'image/jpeg' })); return fuPicUrl; }
+function setReceipt(buf) { if (fuPicUrl) { URL.revokeObjectURL(fuPicUrl); fuPicUrl = ''; } S.fuelPic = buf || null; return kvSet('fuelPic', S.fuelPic).catch(() => {}); }
+function dropReceipt() { if (S.fuelPic || fuPicUrl) setReceipt(null); else kvSet('fuelPic', null).catch(() => {}); }
+async function fuelPhoto(file) {
+  let buf;
+  try { buf = await shrink(file); } catch (e) { toast('That photo could not be read - please take it again'); return; }
+  await setReceipt(buf);
+  const s = S.sheet;
+  if (s && s.type === 'fuel') { s.pic = true; fuelChanged(s, true); }
+}
+/** Undo on a fill-up puts its receipt photo back on the form. */
+async function receiptBack(of) {
+  const r = (await qAll()).find(i => i.type === 'receipt' && i.of === of);
+  if (!r) return;
+  await setReceipt(await bGet(r.id)); await qDel(r.id);
+  S.fuelDraft.pic = true;
+}
+async function sendReceipts() {
+  const all = await qAll();
+  for (const it of all.filter(i => i.type === 'receipt' && (i.next || 0) <= Date.now())) {
+    if (all.some(i => i.id === it.of)) { it.next = Date.now() + 3000; await qPut(it); continue; }   // its fill-up goes first
+    try {
+      const buf = await bGet(it.id);
+      if (buf) {
+        const b = new Uint8Array(buf); let t = '';
+        for (let i = 0; i < b.length; i += 32768) t += String.fromCharCode.apply(null, b.subarray(i, i + 32768));
+        await api('receipt', { of: it.of, tapped: it.tapped, data: btoa(t) }, 60000);
+      }
+      await qDel(it.id); await logSent(it);
+    } catch (e) { backoff(it, e, 'receipt photo'); await qPut(it); }
+  }
+}
+/** Take back a fill-up: one still on the phone just goes; one that was sent is marked in the sheet. */
+async function fuelRemove(id, el) {
+  if (el.dataset.sure !== '1') { el.dataset.sure = '1'; el.textContent = 'Tap again to take it back'; return; }
+  const it = S.q.find(i => i.id === id);
+  if (it && !it.tries && !it.left && !flying.has(id) && (it.next || 0) > Date.now()) { await undo(id); S.fuelDraft = null; dropReceipt(); await kvSet('fuelDraft', null).catch(() => {}); render(); renderSheet(); return; }
+  await addItem({ id: '', title: '' }, { kind: 'fuelremove', day: today(), of: id }, 'Fill-up taken back', true);
+  renderSheet();
+}
+
 function openSheet(s) { S.sheet = s; renderSheet(); }
 /** v2.4.1 (Colby 12/16): while a sheet is open the page behind it is locked, so a swipe always moves the sheet. */
 function sheetLock(on) { document.documentElement.classList.toggle('sheeton', !!on); }
@@ -2175,6 +2356,7 @@ function renderSheet() {
   else if (s.type === 'nearby') h = nearbyHtml(s);
   else if (s.type === 'find') h = findHtml(s);
   else if (s.type === 'adds') h = addsHtml(s);
+  else if (s.type === 'fuel') h = fuelHtml(s);
   else if (s.type === 'fcall') h = callHtml(s);
   else if (s.type === 'fback') h = backHtml(s);
   else if (s.type === 'gallery') h = galleryHtml(s);
@@ -2227,6 +2409,16 @@ async function onTap(a, v, evId, el) {
     case 'nearby': return openNearby();
     case 'find': return openFind();
     case 'adds': return openAdds();
+    case 'fuel': return openFuel();
+    case 'fuwhere': s.where = v; s.wherePicked = true; return fuelChanged(s, true);
+    case 'futruck': s.truck = v; s.other = false; if (!s.wherePicked) s.where = (fuelTruck(v) || {}).fuel === 'Diesel' ? 'station' : 'shop'; return fuelChanged(s, true);
+    case 'fuother': s.truck = ''; s.other = true; fuelChanged(s, true); { const b = $('#futruck'); if (b) b.focus(); } return;
+    case 'fusame': s.start = v; return fuelChanged(s, true);
+    case 'fuwhen': s.late = true; s.day = today(); s.time = hhmmNow(); return fuelChanged(s, true);
+    case 'funopic': dropReceipt(); s.pic = false; return fuelChanged(s, true);
+    case 'fuclear': S.fuelDraft = null; dropReceipt(); kvSet('fuelDraft', null).catch(() => {}); closeSheet(); renderMain(); return;
+    case 'fusend': return fuelSend(s);
+    case 'furemove': return fuelRemove(v, el);
     case 'adtab': s.tab = S.addTab = v; s.imp = s.gt = s.sl = ''; renderSheet(); $('#sheet .pane').scrollTop = 0; return;
     case 'adimp': s.imp = v; s.gt = s.sl = ''; return renderSheet();
     case 'adgt': s.gt = v; return renderSheet();
@@ -2456,6 +2648,7 @@ document.addEventListener('input', e => {
   const id = e.target.id, val = e.target.value;
   if (id === 'fwq') { s.q = val; s.show = FIND_FIRST; $('#fwbody').innerHTML = findBody(s); return; }
   if (id === 'adq') { s.q = val; $('#adbody').innerHTML = addsBody(s); return; }
+  if (s.type === 'fuel' && FUEL_BOXES[id]) { s[FUEL_BOXES[id]] = val; return fuelChanged(s, false); }
   if (id === 'ftime') { s.time = val.slice(0, 5); const o = $('#foverlap'); if (o) o.innerHTML = overlapHtml(s); return; }
   if (id === 'txt') { s.note = val; if (s.type === 'report') S.reportDraft = val; }   // a report closed by accident keeps its words
   else if (id === 'inv') s.invoice = val; else if (id === 'cnote') s.crewNote = val;
@@ -2533,6 +2726,8 @@ setInterval(() => checkHere(), 30000);
     S.odd = (await kvGet('odd')) || null;
     S.fwNo = (await kvGet('fwNo')) || [];
     S.nqd = (await kvGet('nqd')) || {};
+    S.fuel = (await kvGet('fuel')) || null;
+    S.fuelDraft = (await kvGet('fuelDraft')) || null;
     S.taps = ((await kvGet('taps')) || []).concat(S.taps || []).slice(-TAPS_KEPT);
     const c = await kvGet('day:' + S.day);
     if (c) { S.data = c.data; S.at = c.at; }
